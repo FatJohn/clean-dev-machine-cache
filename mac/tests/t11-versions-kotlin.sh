@@ -190,7 +190,8 @@ as_cache() {
 echo "[哪些 process 算 Android Studio]"
 setup
 AS="/Applications/Android Studio"; AS="$AS.app/Contents"
-for c in "$AS/jbr/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED -cp x Main" "/bin/sh $AS/bin/inspect.sh" "$AS/bin/../MacOS/studio inspect" "$HOME/Applications/Android Studio Preview.app/Contents/MacOS/studio"; do
+for c in "$AS/jbr/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED -cp x Main" "/bin/sh $AS/bin/inspect.sh" "$AS/bin/../MacOS/studio inspect" "$HOME/Applications/Android Studio Preview.app/Contents/MacOS/studio" \
+    "/x/tmp/patch-update/jre/bin/java -cp /x/patch.jar -Djava.io.tmpdir=/x/tmp com.intellij.updater.Runner install $AS"; do
     as_cache "$c"
     a_log "$SB/as.txt" "會跳過 Android Studio 快取 AndroidStudioPreview2025.3：Android Studio 正在執行" "算：${c}"
 done

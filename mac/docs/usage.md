@@ -332,7 +332,7 @@ dry-run 也照樣判斷，會印出「會跳過 X：Y 正在執行」並附上�
 | Google Chrome | `pgrep -x "Google Chrome"` | Chrome code_sign_clone、Chrome 快取 |
 | Microsoft Edge | `pgrep -x "Microsoft Edge"` | Edge code_sign_clone、Edge 快取 |
 | Cursor | `pgrep -x Cursor` | Cursor 快取 |
-| Android Studio | `pgrep -f '^[^=]*Android Studio[^/]*\.app'`（含 Preview，也含用它內建 Java 跑的 process；只在環境變數裡提到路徑的不算） | Gradle caches／daemon／.tmp、Kotlin/Native 舊版本、Robolectric android-all、Android SDK／build 快取、Android system-images 舊版本、Android Studio 快取、D 級的 AVD |
+| Android Studio | `pgrep -f '^[^=]*Android Studio[^/]*\.app\|com\.intellij\.updater\.Runner .*Android Studio[^/]*\.app'`（含 Preview、更新程式，也含用它內建 Java 跑的 process；只在環境變數裡提到路徑的不算） | Gradle caches／daemon／.tmp、Kotlin/Native 舊版本、Robolectric android-all、Android SDK／build 快取、Android system-images 舊版本、Android Studio 快取、D 級的 AVD |
 | Gradle daemon | `pgrep -f GradleDaemon` | Gradle caches／daemon／.tmp、Kotlin/Native 舊版本、Robolectric android-all、Android SDK／build 快取、Android system-images 舊版本 |
 | Kotlin compile daemon | `pgrep -f KotlinCompileDaemon` | Gradle caches／daemon／.tmp、Kotlin/Native 舊版本、Android SDK／build 快取 |
 | IntelliJ IDEA | `pgrep -f 'IntelliJ IDEA[^/]*\.app'` | Gradle caches／daemon／.tmp、Kotlin/Native 舊版本、Robolectric android-all、Android SDK／build 快取 |

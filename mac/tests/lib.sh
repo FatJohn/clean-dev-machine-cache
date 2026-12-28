@@ -155,7 +155,7 @@ real_busy() {
         chrome)         pgrep -x "Google Chrome" >/dev/null 2>&1 ;;
         edge)           pgrep -x "Microsoft Edge" >/dev/null 2>&1 ;;
         cursor)         pgrep -x Cursor >/dev/null 2>&1 ;;
-        android_studio) pgrep -f '^[^=]*Android Studio[^/]*\.app' >/dev/null 2>&1 ;;
+        android_studio) pgrep -f '^[^=]*Android Studio[^/]*\.app|com\.intellij\.updater\.Runner .*Android Studio[^/]*\.app' >/dev/null 2>&1 ;;
         gradle_daemon)  pgrep -f GradleDaemon >/dev/null 2>&1 ;;
         kotlin_daemon)  pgrep -f KotlinCompileDaemon >/dev/null 2>&1 ;;
         intellij)       pgrep -f 'IntelliJ IDEA[^/]*\.app' >/dev/null 2>&1 ;;
