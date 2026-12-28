@@ -79,6 +79,10 @@ mkcfg
 CPD="$CA" run_script "$H" --apply --include-projects --projects "$CC" > "$OUTFILE" 2>&1
 a_gone "$CC/app/node_modules" "同時有 --projects：掃指定的"
 a_exists "$CA/app/node_modules" "同時有 --projects：不掃變數裡的"
+CPD="$CA" run_script "$H" --apply --include-projects --projects '' > "$OUTFILE" 2>&1
+a_exists "$CA/app/node_modules" "--projects 是空值：不退回去掃變數裡的"
+CPD=":" run_script "$H" --apply --include-projects > "$OUTFILE" 2>&1
+a_eq "$?" 2 "變數只有冒號 → exit 2"
 run_script "$H" --apply --include-projects > "$OUTFILE" 2>&1
 a_eq "$?" 2 "沒設變數 → exit 2"
 a_nolog "$OUTFILE" "模式：" "沒設變數：在開始清理前就結束"

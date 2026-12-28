@@ -102,6 +102,14 @@ a_exists "$CT/s/222/scratchpad/deep/f" "量大小時才 resume 的 session：改
 a_gone "$CT/s/334" "同一輪已結束的照刪"
 a_count "$SB/du.log" "/s/.cleaning-334" 1 "大小只在重查之前量一次，重查後直接刪"
 rm "$H/.claude/sessions/5.json" "$SB/fakebin/du"
+echo "[掃整棵樹時 session 重新開啟]"
+# shellcheck disable=SC2016  # $* 與 $@ 是寫進假 find 的內容
+printf '#!/bin/bash\n/usr/bin/find "$@"; rc=$?\ncase "$*" in */s/.cleaning-222*-mmin*) printf "{\\"pid\\": %s, \\"sessionId\\": \\"bbbb-2\\", \\"entrypoint\\": \\"cli\\"}" > "%s" ;; esac\nexit $rc\n' "$LIVE" "$H/.claude/sessions/5.json" > "$SB/fakebin/find"
+chmod +x "$SB/fakebin/find"
+run_script "$H" --apply > "$OUTFILE" 2>&1
+a_exists "$H/.claude/sessions/5.json" "前提：狀態改變有發生"
+a_exists "$CT/s/222/scratchpad/deep/f" "最後一次掃檔案時才 resume 的 session：改回原名保留"
+rm "$H/.claude/sessions/5.json" "$SB/fakebin/find"
 echo "[改回原名時原名已被重新建立]"
 # shellcheck disable=SC2016  # $1 與 $@ 由假 mv 執行時展開
 printf 'printf "{\\"pid\\": %s, \\"sessionId\\": \\"bbbb-2\\", \\"entrypoint\\": \\"cli\\"}" > "%s"; /bin/mv "$@"; mkdir -p "$1"; touch "$1/new"; exit 0\n' "$LIVE" "$H/.claude/sessions/5.json" > "$SB/on-mv"
@@ -132,6 +140,7 @@ mv "$CT/s/111" "$CT/s/.cleaning-111"; mkdir -p "$CT/s/.cleaning-333" "$CT/s/.cle
 touch "$CT/s/.cleaning-222/f"            # 上次留下的那份還不能刪，原名那份不能搬進去
 run_script "$H" --apply > "$OUTFILE" 2>&1
 a_exists "$CT/s/222/scratchpad/deep/f" "同名的上次留下一份：這輪先不動"
+a_log "$OUTFILE" "內容可能不完整：Claude Code scratchpad/111" "log：提醒上次刪到一半"
 a_gone "$CT/s/.cleaning-222/222" "沒有搬進上次留下的那份裡"
 rm -rf "${CT:?}/s/.cleaning-222"
 OUTFILE="$SB/apply.txt"

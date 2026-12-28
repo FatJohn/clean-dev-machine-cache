@@ -48,6 +48,7 @@ DRY_RUN=true
 INCLUDE_CACHES=false
 INCLUDE_SIMULATORS=false
 INCLUDE_PROJECTS=false
+PROJECTS_GIVEN=false
 PROJECT_DIRS=""
 STALE_DAYS=30
 
@@ -97,7 +98,7 @@ usage() {
 
 用假的 HOME 做沙盒測試時，CODE_SIGN_CLONE_BASE 與 CLAUDE_TMP_DIR 不走 HOME，
 一定要一起覆寫，並設 DISABLE_TOOL_COMMANDS=true，否則會動到真實機器。
-FLUTTER_ROOT、PUB_CACHE 也不走 HOME：沙盒測試時要 unset 或指到沙盒裡。
+FLUTTER_ROOT、PUB_CACHE、CLEAN_PROJECT_DIRS 也不走 HOME：沙盒測試時要 unset 或指到沙盒裡。
 EOF
 }
 
@@ -125,7 +126,7 @@ while [ $# -gt 0 ]; do
         --include-projects) INCLUDE_PROJECTS=true ;;
         --projects)
             [ $# -ge 2 ] || { echo "--projects 需要一個目錄參數" >&2; usage; exit 2; }
-            add_project_dirs "$2"; shift ;;
+            PROJECTS_GIVEN=true; add_project_dirs "$2"; shift ;;
         --stale-days)
             [ $# -ge 2 ] || { echo "--stale-days 需要一個數字參數" >&2; usage; exit 2; }
             is_positive_int "$2" || { echo "--stale-days 必須是正整數（最小 1）: $2" >&2; exit 2; }
@@ -136,9 +137,9 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-if [ "$INCLUDE_PROJECTS" = true ] && [ -z "$PROJECT_DIRS" ]; then
+if [ "$INCLUDE_PROJECTS" = true ] && [ "$PROJECTS_GIVEN" = false ]; then
     PROJECT_DIRS="$CLEAN_PROJECT_DIRS"
-    [ -n "$PROJECT_DIRS" ] || { echo "--include-projects 需要先設定環境變數 CLEAN_PROJECT_DIRS（或改用 --projects DIR）" >&2; exit 2; }
+    [ -n "${PROJECT_DIRS//:/}" ] || { echo "--include-projects 需要先設定環境變數 CLEAN_PROJECT_DIRS（或改用 --projects DIR）" >&2; exit 2; }
 fi
 is_positive_int "$KEEP_LOGS_DAYS" || { echo "KEEP_LOGS_DAYS 必須是正整數（最小 1）: ${KEEP_LOGS_DAYS}" >&2; exit 2; }
 # 位數上限：天數太大時換算成分鐘會溢位成負數，剛動過的也會被當成閒置
@@ -729,10 +730,9 @@ claude_owned_pads() {
         | sed 's|.*/s/\([0-9]*\)/scratchpad"$|\1|' | sort -u | tr '\n' ' ')"
 }
 
-# claude_refresh  重查開著的 session 與程式正在用的檔案（CLAUDE_USED）；lsof 沒有輸出時回 1
-claude_refresh() {
+# claude_used_files  重查程式正在用的檔案，放進 CLAUDE_USED；lsof 沒有輸出時回 1
+claude_used_files() {
     local all
-    claude_open_sessions
     # lsof 有讀不到的項目時會回非 0 但仍印出其餘結果，所以看有沒有輸出，不看 exit code
     all=$(/usr/sbin/lsof -nP -Fn -u "$(id -u)" 2>/dev/null)
     [ -n "$all" ] || return 1
@@ -769,7 +769,8 @@ claude_restore() {
 
 # clean_claude_sessions <目錄> <天數> <描述>  刪第一層的項目；保留哪些見 claude_keep。
 #   刪數十 GB 要好幾分鐘，期間使用者可能 resume 舊 session，所以每一份都先改名、重查、再刪：
-#   重查時已登記為開著的就改回原名。重查之後只剩 rm，那時才登記的救不回來。
+#   登記檔一定最後才讀：量大小、lsof、掃整棵樹都要好幾秒，排在它後面的話，那幾秒內 resume 的會被刪。
+#   讀登記檔時已開著的就改回原名；之後緊接著 rm，那時才登記的救不回來。
 clean_claude_sessions() {
     local dir days="$2" desc="$3" d name mins hold why kb ispad=false open=0 unowned=0 recent=0 used=0
     dir=$(cd "$1" 2>/dev/null && pwd -P) || return 0
@@ -783,7 +784,7 @@ clean_claude_sessions() {
         if [ -z "$KEEP" ] && [ "$DRY_RUN" != true ] && [ ! -L "$d" ]; then
             if [ "$ispad" = true ]; then
                 # 先查一次，已經重新開啟的就不必動它；專案目錄可能有上百份，只在改名後查
-                claude_refresh || { log_warn "lsof 沒有輸出，其餘不刪：${desc}"; break; }
+                claude_open_sessions
                 why=$(claude_blocked "$ispad")
                 [ -z "$why" ] || { log_warn "無法確認哪些還在用，其餘不刪：${desc}（${why}）"; break; }
                 claude_keep "$d" "$name" "$mins" "$ispad"
@@ -800,23 +801,26 @@ clean_claude_sessions() {
                     fi
                 fi
                 kb=$(dir_kb "$hold")
-                if ! claude_refresh; then
+                if ! claude_used_files; then
                     claude_restore "$hold" "${dir}/${name}"
                     log_warn "lsof 沒有輸出，其餘不刪：${desc}"; break
                 fi
+                claude_keep "$hold" "$name" "$mins" "$ispad"
+                claude_open_sessions
                 why=$(claude_blocked "$ispad")
                 if [ -n "$why" ]; then
                     claude_restore "$hold" "${dir}/${name}"
                     log_warn "無法確認哪些還在用，其餘不刪：${desc}（${why}）"; break
                 fi
-                claude_keep "$hold" "$name" "$mins" "$ispad"
+                case "$CLAUDE_OPEN" in *" ${name} "*) KEEP=open ;; esac
                 [ -n "$KEEP" ] || clean purge "$hold" "${desc}/${name}" "" "$kb"
                 claude_restore "$hold" "${dir}/${name}"
             fi
         elif [ -z "$KEEP" ]; then
             clean purge "$d" "${desc}/${name}"
         elif [ "$d" = "$hold" ] && [ "$DRY_RUN" != true ]; then
-            claude_restore "$d" "${dir}/${name}"   # 上次中斷留下的，現在要保留，還給它原名
+            claude_restore "$d" "${dir}/${name}"
+            [ -e "$d" ] || log_info "上次刪到一半中斷，這次要保留，已還原名稱，內容可能不完整：${desc}/${name}"
         fi
         case "$KEEP" in
             open) open=$((open + 1)) ;;
@@ -846,7 +850,8 @@ tier_a_claude_tmp() {
         return 0
     fi
     local project name why days desc
-    if ! claude_refresh; then
+    claude_open_sessions
+    if ! claude_used_files; then
         log_warn "lsof 沒有輸出，無法確認有沒有程式在用，Claude Code 暫存整項略過"
         return 0
     fi

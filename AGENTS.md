@@ -43,7 +43,8 @@
   對照只在對話紀錄的 `scratchpadDirectory`；有任何一個開著的 session 對不到就整項略過，不退回只看 mtime。
   沒有任何對話紀錄提到的編號也保留：可能屬於用另一個 `CLAUDE_CONFIG_DIR` 開的 session。
   `claude -p`（`entrypoint` 是 `sdk-cli`）沒有自己的 scratchpad，對不到是正常的（2026-12-28 實查近 3 天：互動 162 個全有、`-p` 119 個全無）。
-- Claude Code 暫存逐份刪除前先改名成 `.cleaning-<原名>`、重查、再經 `clean` 刪，不能只在開頭判斷一次：
+- Claude Code 暫存逐份刪除前先改名成 `.cleaning-<原名>`、重查、再經 `clean` 刪，不能只在開頭判斷一次；
+  登記檔要最後才讀，後面緊接著刪，量大小、`lsof`、掃整棵樹都排在它前面：
   刪數十 GB 要好幾分鐘，使用者會在途中 resume 舊 session，而 resume 沿用同一個編號、不更新目錄 mtime。
 - 判斷「有沒有人在用」時，讀不到不等於沒有：`sessions` 目錄、登記檔、AVD 目錄或 `.ini` 讀不到就整項略過。
 - Android system-images 只刪「同一種裡不是最新、也沒有 AVD 在用」的；有 AVD 讀不出映像就整項略過。

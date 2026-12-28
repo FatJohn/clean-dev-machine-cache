@@ -15,7 +15,7 @@ log 寫在 `~/logs/clean-dev-mac/`。
 ./clean-dev-mac.sh --projects ~/Projects --stale-days 60   # A + C 級，只報告
 ./clean-dev-mac.sh --include-simulators   # A + D 級，只報告
 ./clean-dev-mac.sh --apply             # 實際清 A 級
-./clean-dev-mac.sh --apply --include-caches --projects ~/Projects:~/work
+./clean-dev-mac.sh --apply --include-caches --projects "$HOME/Projects:$HOME/work"
 ```
 
 | 旗標 | 作用 |
@@ -96,10 +96,10 @@ dry-run 的總量是估計值：B 級用官方指令清的項目以目前目錄�
     也可能是對話紀錄已過保留天數被 Claude Code 清掉。確定不要的手動刪。
   - 每一份刪除前會先改名成 `s/.cleaning-<編號>` 再重查一次；途中 session 又開了、或變得無法確認，就改回原名保留；
     原名已被重新建立時不覆蓋，舊內容留在 `.cleaning-<編號>` 並印出位置。
-    最後一次重查之後才 resume 的那一份擋不住，內容會不見：跑 `--apply` 時別 resume 閒置超過期限的 session。
+    最後一步是讀登記檔，接著立刻刪；從那時起才 resume 的那一份擋不住，內容會不見：跑 `--apply` 時別 resume 閒置超過期限的 session。
+    中斷留下的 `.cleaning-*` 下次執行時照同樣的規則處理；要保留的會還原名稱並提醒內容可能不完整。
   - 只看得到一個設定目錄登記的 session。同時用多個 `CLAUDE_CONFIG_DIR`、又把它們的 `projects` 連到同一處時，
     另一個設定目錄開著的 session 會被當成已結束：先關掉它們再跑。
-    中斷留下的 `.cleaning-*` 下次執行時照同樣的規則處理。
   - 「閒置」看目錄裡所有檔案的 mtime，任何一個在期限內改過就保留；對裡面的 clone 跑 `git status` 也會更新 `.git/index`。
   - 交接筆記若引用已結束 session 的 scratchpad，超過天數一樣會刪：要留的檔案先搬出來。
   - dry-run 與 `--apply` 都會印出 scratchpad 保留幾份、各因為什麼。
@@ -419,7 +419,7 @@ cron 本身的啟動錯誤（例如路徑打錯、檔案不存在），script �
 ## 沙盒測試
 
 要驗證 `--apply` 的行為時，不要在真的家目錄上跑。code_sign_clone 與 Claude Code 暫存不在 HOME
-底下，外部指令也不看 HOME，所以三個變數都要一起設。`FLUTTER_ROOT`、`PUB_CACHE` 同樣不走 HOME，
+底下，外部指令也不看 HOME，所以三個變數都要一起設。`FLUTTER_ROOT`、`PUB_CACHE`、`CLEAN_PROJECT_DIRS` 同樣不走 HOME，
 下面的 `env -i` 已經把它們清掉；要測 Flutter SDK 那一項就把 `FLUTTER_ROOT` 指到沙盒裡的假 SDK。
 以下指令在 `mac/` 目錄執行：
 
