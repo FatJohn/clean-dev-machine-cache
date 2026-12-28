@@ -5,6 +5,24 @@
 Xcode Archives 一律不碰（要留著做 crash symbolication）；依賴快取要加 `--include-caches` 才清。
 log 寫在 `~/logs/clean-dev-mac/`。
 
+## 找出大型開發目錄
+
+在 `mac/` 執行 `bash clean-dev-mac.sh --large-dev`，依占用量列出至少 100 MiB 的前 15 個目錄。
+範圍包括 Claude 暫存的 `s/` 工作階段、Gradle 快取與 Wrapper 發行版、Android SDK 系統映像與 NDK 版本。
+這份報告只列大小、位置與處理建議，不能搭配其他清理選項。已占用的空間可能包含使用中的專案或工具鏈。
+
+## 逐筆檢查 Xcode 資料
+
+在 `mac/` 執行 `bash clean-dev-mac.sh --review-xcode` 預覽所有符合項目的名稱、大小與路徑。
+執行 `bash clean-dev-mac.sh --review-xcode --apply` 後，每筆輸入完整名稱才永久刪除。按 Enter、輸入不符或遇到 EOF 都保留。
+這個模式不限天數，預設只預覽，唯一可搭配的選項是 `--apply`，略過 A–D 級及舊 log 輪替。一般 B 級的 90 天規則仍然有效。
+
+- `~/Library/Developer/Xcode/iOS DeviceSupport` 下含機型、系統版本及組建編號的目錄存放真機除錯符號。清除後可能影響舊版當機報告解析，再接該版本裝置時需要重新準備。
+- `getconf DARWIN_USER_CACHE_DIR` 回傳的目錄下，僅檢查 `com.apple.dt.Instruments/path_manager/xrtmp__<數字>.<英數字>` 目錄。這些未儲存的效能錄製刪除後無法復原。請先儲存仍需分析的紀錄。
+
+Xcode、xcodebuild、Instruments 或 xctrace 執行時會略過刪除。無法確認執行狀態時會保留並回報錯誤。
+Instruments 目錄為 0 KB 或無法量測時會保留。沙盒測試需用假 getconf 回傳 `$HOME/C/`，設 `DISABLE_TOOL_COMMANDS=true` 時只接受這個位置。
+
 ## 用法
 
 以下指令在 `mac/` 目錄執行（在 repo 根目錄就把 `./clean-dev-mac.sh` 換成 `./mac/clean-dev-mac.sh`）：

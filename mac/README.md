@@ -5,6 +5,18 @@
 完整說明（每一項的路徑、做法、擁有者 app、環境變數、排程範例）在 [docs/usage.md](docs/usage.md)；
 哪些東西會在開發機上長大、怎麼手動清，在 [docs/disk-space-knowledge.md](docs/disk-space-knowledge.md)。
 
+## 找出大型開發目錄
+
+在 `mac/` 執行 `bash clean-dev-mac.sh --large-dev`，依占用量列出至少 100 MiB 的前 15 個目錄。
+範圍包括 Claude 暫存的 `s/` 工作階段、Gradle 快取與 Wrapper 發行版、Android SDK 系統映像與 NDK 版本。
+這份報告只列大小、位置與處理建議，不能搭配其他清理選項。已占用的空間可能包含使用中的專案或工具鏈。
+
+## 逐筆檢查真機除錯資料與效能錄製
+
+在 `mac/` 執行 `bash clean-dev-mac.sh --review-xcode` 可查看每筆大小、路徑與刪除影響。
+加上 `--apply` 後輸入完整名稱才會永久刪除，直接按 Enter 保留。這個模式單獨執行，略過 A–D 級。
+Instruments 目錄為 0 KB 或無法量測時會保留。一般 B 級仍會清除超過 90 天的 DeviceSupport。
+
 ## 安全設計
 
 - **預設只報告**：不加 `--apply` 時只列出會清什麼、可釋放多少。
