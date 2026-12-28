@@ -5,6 +5,11 @@
 完整說明（每一項的路徑、做法、擁有者 app、環境變數、排程範例）在 [docs/usage.md](docs/usage.md)；
 哪些東西會在開發機上長大、怎麼手動清，在 [docs/disk-space-knowledge.md](docs/disk-space-knowledge.md)。
 
+## 找出大型開發目錄
+
+`./clean-dev-mac.sh --large-dev` 只列不刪：列出至少 100 MiB 的目錄，標出能不能刪與依據，畫面印最大的 15 個。
+加 `--output ~/large-dev.tsv` 可把全部結果存成檔案逐列核對。判斷的依據見 [docs/usage.md](docs/usage.md#找出大型開發目錄)。
+
 ## 安全設計
 
 - **預設只報告**：不加 `--apply` 時只列出會清什麼、可釋放多少。

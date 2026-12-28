@@ -213,7 +213,7 @@ sb_guard_projects() {
 }
 
 # run_script <HOME> [參數...]  選用環境：FR（FLUTTER_ROOT）、PC（PUB_CACHE）、KLD（KEEP_LOGS_DAYS）、
-#   CPD（CLEAN_PROJECT_DIRS）
+#   CPD（CLEAN_PROJECT_DIRS）、LCA（LC_ALL；不給就是 C locale，抓不到變數後接全形字元的錯）
 run_script() {
     local home="$1" a apply=false
     shift
@@ -232,5 +232,6 @@ run_script() {
     [ -n "${PC:-}" ] && envs+=(PUB_CACHE="$PC")
     [ -n "${KLD:-}" ] && envs+=(KEEP_LOGS_DAYS="$KLD")
     [ -n "${CPD:-}" ] && envs+=(CLEAN_PROJECT_DIRS="$CPD")
+    [ -n "${LCA:-}" ] && envs+=(LC_ALL="$LCA")
     env -i "${envs[@]}" /bin/bash "$SCRIPT" "$@"
 }

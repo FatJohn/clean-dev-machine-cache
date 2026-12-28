@@ -44,6 +44,9 @@ CLEAN_PROJECT_DIRS="${CLEAN_PROJECT_DIRS:-}"
 #        也不透過 PATH／預設安裝位置找 Flutter SDK，只認明確設定的 FLUTTER_ROOT
 DISABLE_TOOL_COMMANDS="${DISABLE_TOOL_COMMANDS:-false}"
 
+LARGE_DEV=false
+OUTPUT_FILE=""
+STALE_SET=false
 DRY_RUN=true
 INCLUDE_CACHES=false
 INCLUDE_SIMULATORS=false
@@ -61,6 +64,10 @@ usage() {
 
 預設只報告會清什麼、可釋放多少（dry-run），不刪任何東西。
 
+  --large-dev          單獨執行，只列不刪：Claude、Gradle、Android SDK 裡至少 100 MiB 的目錄，
+                       每一個標出能不能刪與依據，畫面印最大的 15 個；有設 CLEAN_PROJECT_DIRS 時，
+                       會找裡面的專案有沒有用到各版 Gradle 與 NDK
+  --output FILE        搭配 --large-dev，把全部結果另存成 TSV（可用 Numbers／Excel 開）；檔案已存在就不執行
   --apply              真的刪除
   --include-caches     加跑 B 級：套件管理器、瀏覽器與 IDE 快取、舊版工具鏈、
                        沒有 AVD 在用的舊版 Android system-images
@@ -120,6 +127,10 @@ add_project_dirs() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --large-dev)      LARGE_DEV=true ;;
+        --output)
+            case "${2:-}" in ''|-*) echo "--output 需要一個檔案路徑" >&2; usage; exit 2 ;; esac
+            OUTPUT_FILE="$2"; shift ;;
         --apply)          DRY_RUN=false ;;
         --include-caches) INCLUDE_CACHES=true ;;
         --include-simulators) INCLUDE_SIMULATORS=true ;;
@@ -130,13 +141,21 @@ while [ $# -gt 0 ]; do
         --stale-days)
             [ $# -ge 2 ] || { echo "--stale-days 需要一個數字參數" >&2; usage; exit 2; }
             is_positive_int "$2" || { echo "--stale-days 必須是正整數（最小 1）: $2" >&2; exit 2; }
-            STALE_DAYS="$2"; shift ;;
+            STALE_SET=true; STALE_DAYS="$2"; shift ;;
         -h|--help)        usage; exit 0 ;;
         *) echo "未知參數: $1" >&2; usage; exit 2 ;;
     esac
     shift
 done
 
+if [ "$LARGE_DEV" = true ]; then
+    case "${DRY_RUN}${INCLUDE_CACHES}${INCLUDE_SIMULATORS}${INCLUDE_PROJECTS}${PROJECTS_GIVEN}${STALE_SET}" in
+        truefalsefalsefalsefalsefalse) ;;
+        *) echo "--large-dev 只能單獨執行（可加 --output）" >&2; exit 2 ;;
+    esac
+elif [ -n "$OUTPUT_FILE" ]; then
+    echo "--output 只能搭配 --large-dev" >&2; exit 2
+fi
 if [ "$INCLUDE_PROJECTS" = true ] && [ "$PROJECTS_GIVEN" = false ]; then
     PROJECT_DIRS="$CLEAN_PROJECT_DIRS"
     [ -n "${PROJECT_DIRS//:/}" ] || { echo "--include-projects 需要先設定環境變數 CLEAN_PROJECT_DIRS（或改用 --projects DIR）" >&2; exit 2; }
@@ -608,9 +627,9 @@ codex_core() {
 #     其他（0.3.0-linux、0.3.0-devbuild、0.3.0-alpha.1-linux 等） → unknown，一律保留，不參與「最新」的判斷
 codex_kind() {
     local core; core=$(codex_core "$1")
-    if printf '%s\n' "$core" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+    if grep -Eq '^[0-9]+(\.[0-9]+)*$' <<< "$core"; then
         echo stable
-    elif printf '%s\n' "$core" | grep -Eq '^[0-9]+(\.[0-9]+)*-(alpha|beta|rc|pre|dev)(\.?[0-9]+)*$'; then
+    elif grep -Eq '^[0-9]+(\.[0-9]+)*-(alpha|beta|rc|pre|dev)(\.?[0-9]+)*$' <<< "$core"; then
         echo pre
     else
         echo unknown
@@ -1646,6 +1665,221 @@ run_tier_c() {
         [ -n "$d" ] && scan_project_dir "$d"
     done
 }
+
+# large_rows <根目錄> <種類> <目錄...>  把至少 100 MiB 的目錄加進 LARGE_ROWS：
+#   KB<TAB>判斷<TAB>種類<TAB>依據<TAB>路徑。量不到、讀不到的要說出來，不能看起來像沒有大目錄。
+large_rows() {
+    local root="$1" kind="$2" path="$1" out kb part found="" tab='	'
+    shift 2
+    # 上層讀不到時 -e 也是假的，所以往上找到存在的那一層，確定讀得到才算真的沒有
+    while [ ! -e "$path" ] && [ ! -L "$path" ]; do path=$(dirname "$path"); done
+    if [ "$path" != "$root" ]; then
+        if [ -L "$path" ] || { [ -d "$path" ] && [ ! -x "$path" ]; }; then
+            log_warn "${kind}：讀不到，沒有檢查：${path}"
+        fi
+        return 0
+    fi
+    if [ -L "$root" ] || [ -n "$(symlink_parent "$root")" ]; then
+        log_warn "${kind}：路徑是 symlink 或經過 symlink，沒有檢查：${root}"; return 0
+    fi
+    if [ ! -r "$root" ] || [ ! -x "$root" ]; then
+        log_warn "${kind}：讀不到，沒有檢查：${root}"; return 0
+    fi
+    for path in "$@"; do
+        [ -d "$path" ] || continue
+        if [ -L "$path" ]; then
+            log_warn "${kind}：是 symlink，沒有檢查：${path}"; continue
+        fi
+        [ -z "$(symlink_parent "$path")" ] || continue   # 中間層是 symlink，large_image_layers 已提醒
+        if ! [[ "${path##*/}" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+            log_warn "${kind}：名稱含特殊字元，沒有列入：$(printf '%q' "$path")"; continue
+        fi
+        part=""
+        out=$(du -sk "$path" 2>/dev/null) || part="；有讀不到的內容，實際更大"
+        [ -d "$path" ] || continue
+        kb="${out%%[!0-9]*}"; kb="${kb:-0}"
+        if [ "$kb" -lt 102400 ]; then
+            [ -z "$part" ] || log_warn "${kind}：無法完整量測，沒有列入：${path}"
+            continue
+        fi
+        found="${found}${kb}${tab}${path}${tab}${part}
+"
+    done
+    # 量大小要幾十秒，session 的狀態量完才讀，途中 resume 的才看得到
+    [ "$kind" != "Claude scratchpad" ] || large_claude_state
+    while IFS="$tab" read -r kb path part; do
+        [ -n "$kb" ] || continue
+        large_verdict "$kind" "$path"
+        LARGE_ROWS="${LARGE_ROWS}${kb}${tab}${VERDICT}${tab}${kind}${tab}${WHY}${part}${tab}${path}
+"
+    done <<< "$found"
+}
+
+large_claude_state() {
+    claude_owned_pads
+    LARGE_CLAUDE_WHY=""
+    claude_used_files || LARGE_CLAUDE_WHY="lsof 沒有輸出，無法確認有沒有程式在用"
+    claude_open_sessions
+    [ -n "$LARGE_CLAUDE_WHY" ] || LARGE_CLAUDE_WHY=$(claude_blocked true)
+}
+
+# 系統映像在第三層；前兩層讀不到或是 symlink 時 glob 會展不開或跟進去，先在這裡提醒
+large_image_layers() {
+    local path
+    for path in "$1"/* "$1"/*/*; do
+        if [ -L "$path" ]; then
+            log_warn "Android 系統映像：是 symlink，沒有檢查：${path}"
+        elif [ -d "$path" ] && { [ ! -r "$path" ] || [ ! -x "$path" ]; }; then
+            log_warn "Android 系統映像：讀不到，沒有檢查：${path}"
+        fi
+    done
+}
+
+# AVD 在用的映像放進 LARGE_AVDS；有讀不出來的，原因放進 LARGE_AVD_WHY
+large_avds() {
+    local cfgs cfg image
+    LARGE_AVDS=" "; LARGE_AVD_WHY=""
+    cfgs=$(avd_configs) || { LARGE_AVD_WHY="讀不到 AVD 設定，不知道有沒有 AVD 在用"; return 0; }
+    while IFS= read -r cfg; do
+        [ -n "$cfg" ] || continue
+        image=$(sed -n 's/^image\.sysdir\.1[[:space:]]*=[[:space:]]*//p' "$cfg" 2>/dev/null | tr -d '\r')
+        case "$image" in
+            *system-images/*/*/*) image="${image#*system-images/}"; LARGE_AVDS="${LARGE_AVDS}${image%/} " ;;
+            *) LARGE_AVD_WHY="有 AVD 讀不出用哪個映像：${cfg}" ;;
+        esac
+    done <<< "$cfgs"
+}
+
+# large_verdict <種類> <路徑>  把判斷放進 VERDICT、依據放進 WHY。不確定的一律是「自行確認」，不寫成可刪
+large_verdict() {
+    local name="${2##*/}" rel ref
+    VERDICT="自行確認"
+    case "$1" in
+        "Claude scratchpad")
+            WHY="$LARGE_CLAUDE_WHY"
+            [ -z "$WHY" ] || return 0
+            claude_keep "$2" "${name#.cleaning-}" "$(days_to_min "$CLAUDE_TMP_DAYS")" true
+            case "$KEEP" in
+                open) VERDICT="保留"; WHY="session 還開著" ;;
+                recent) VERDICT="保留"; WHY="${CLAUDE_TMP_DAYS} 天內動過" ;;
+                used) VERDICT="保留"; WHY="有程式在用" ;;
+                unowned) WHY="查不到所屬 session，--apply 不會刪" ;;
+                *) VERDICT="可刪"; WHY="session 已結束且閒置超過 ${CLAUDE_TMP_DAYS} 天；--apply 會刪" ;;
+            esac ;;
+        "Gradle 快取")
+            VERDICT="可刪"; WHY="會重新下載或重建；--include-caches --apply 會連同整個 caches 一起刪" ;;
+        "Android 系統映像")
+            rel="${2#"${HOME}/Library/Android/sdk/system-images/"}"
+            # 可刪與否照 B 級自己的 dry-run 結果，不另寫一套規則
+            case "$LARGE_IMAGES" in
+                *"會清除 Android system-image 舊版本 ${rel} — "*)
+                    VERDICT="可刪"; WHY="不是最新版，也沒有 AVD 在用；--include-caches --apply 會刪"; return 0 ;;
+            esac
+            case "$LARGE_AVDS" in *" ${rel} "*) VERDICT="保留"; WHY="有 AVD 在用"; return 0 ;; esac
+            case "$LARGE_IMAGES" in
+                *"保留最新版 ${rel}"$'\n'*) VERDICT="保留"; WHY="同一種映像的最新版" ;;
+                *) WHY="${LARGE_AVD_WHY:-沒有 AVD 在用，但是預發行版或安裝不完整，--apply 不會刪}" ;;
+            esac ;;
+        *)
+            ref=$(awk -v n=":${name}" 'substr($0, length($0) - length(n) + 1) == n {print substr($0, 1, length($0) - length(n)); exit}' <<< "$LARGE_REFS")
+            ref="${ref//$'\t'/ }"
+            if [ -n "$ref" ]; then
+                VERDICT="保留"; WHY="專案有用到：${ref}"
+            elif [ -n "$LARGE_REFS_WHY" ]; then
+                WHY="$LARGE_REFS_WHY"
+            else
+                WHY="CLEAN_PROJECT_DIRS 的專案設定檔沒寫到這版，但可能是工具的預設版本；刪掉後用到時要重新下載"
+            fi ;;
+    esac
+}
+
+# 專案設定檔裡寫到的 Gradle 發行版與 NDK 版本，放進 LARGE_REFS（檔案:版本）
+large_refs() {
+    local dirs=() d found form bad before
+    LARGE_REFS=""; LARGE_REFS_WHY=""
+    if [ -z "${CLEAN_PROJECT_DIRS//:/}" ]; then
+        LARGE_REFS_WHY="沒有設 CLEAN_PROJECT_DIRS，不知道哪些專案在用"
+        return 0
+    fi
+    IFS=':' read -r -a dirs <<< "$CLEAN_PROJECT_DIRS"
+    for d in ${dirs[@]+"${dirs[@]}"}; do
+        [ -n "$d" ] || continue
+        bad=false
+        for form in "$(norm_text "$d")" "$(norm_phys "$d")"; do
+            case "${form}/" in "${HOME_T}/Library/"*|"${HOME_P}/Library/"*) bad=true ;; esac
+        done
+        if [ "$bad" = true ] || [ ! -d "$d" ] || is_home_or_above "$d"; then
+            LARGE_REFS_WHY="CLEAN_PROJECT_DIRS 有不能掃的目錄，專案沒有查完"
+            log_warn "不存在，或是 ~、它的上層、~/Library 底下，沒有查專案：${d}"
+            continue
+        fi
+        # 錯誤訊息寫進 log，log 變大就是有讀不到的；不看 exit code，因為 grep 沒找到也回 1
+        before=$(wc -c < "$LOG_FILE")
+        found=$(find -H "$d" -mindepth 1 \( -name '.*' -o -name node_modules -o -name build \) -prune -o -type f \
+            \( -name gradle-wrapper.properties -o -name gradle.properties -o -name 'build.gradle*' -o -name '*.versions.toml' \) \
+            -exec grep -HoE 'gradle-[0-9][0-9A-Za-z.-]*-(all|bin)|[0-9]+\.[0-9]+\.[0-9]{6,}' {} + 2>> "$LOG_FILE")
+        if [ "$(wc -c < "$LOG_FILE")" -ne "$before" ]; then
+            LARGE_REFS_WHY="有讀不到的專案目錄或設定檔，專案沒有查完"
+            log_warn "有讀不到的專案目錄或設定檔（清單在 ${LOG_FILE}）：${d}"
+        fi
+        LARGE_REFS="${LARGE_REFS}${found}
+"
+    done
+}
+
+report_large_dev() {
+    local kb verdict kind why path n=0 total sdk="${HOME}/Library/Android/sdk" pads="${CLAUDE_TMP_DIR}/s"
+    # 掃描前先確認能寫，掃完才建檔：中途停止不會留下空檔案擋住重跑
+    if [ -n "$OUTPUT_FILE" ]; then
+        path=$(dirname "$OUTPUT_FILE")
+        if [ -e "$OUTPUT_FILE" ] || [ -L "$OUTPUT_FILE" ] || [ ! -d "$path" ] || [ ! -w "$path" ]; then
+            log_error "檔案已存在或無法建立，沒有執行：${OUTPUT_FILE}"
+            return 0
+        fi
+    fi
+    log_info "只列不刪：至少 100 MiB 的開發目錄，量大小可能要一分鐘"
+    LARGE_ROWS=""
+    large_refs
+    large_avds
+    LARGE_IMAGES="$(clean_old_system_images "${sdk}/system-images")
+"
+    large_rows "${HOME}/.gradle/caches" "Gradle 快取" "${HOME}/.gradle/caches"/*
+    large_rows "${HOME}/.gradle/wrapper/dists" "Gradle 發行版" "${HOME}/.gradle/wrapper/dists"/*
+    large_image_layers "${sdk}/system-images"
+    large_rows "${sdk}/system-images" "Android 系統映像" "${sdk}/system-images"/*/*/*
+    large_rows "${sdk}/ndk" "Android NDK" "${sdk}/ndk"/*
+    # A 級不清這兩種位置，標成可刪就是錯的
+    if [ -L "$CLAUDE_TMP_DIR" ] || unsafe_path "$CLAUDE_TMP_DIR"; then
+        log_warn "Claude scratchpad：CLAUDE_TMP_DIR 是 symlink，或是 ~ 與它的上層，沒有檢查：${CLAUDE_TMP_DIR}"
+    else
+        # claude_keep 用實體路徑比對 lsof 的結果
+        [ -L "$pads" ] || pads=$(cd "$pads" 2>/dev/null && pwd -P) || pads="${CLAUDE_TMP_DIR}/s"
+        large_rows "$pads" "Claude scratchpad" "$pads"/* "$pads"/.cleaning-*
+    fi
+
+    LARGE_ROWS=$(LC_ALL=C sort -nr <<< "$LARGE_ROWS" | sed '/^$/d')
+    total=$(grep -c . <<< "$LARGE_ROWS" || true)
+    while IFS='	' read -r kb verdict kind why path; do
+        [ -n "$kb" ] || continue
+        n=$((n + 1))
+        [ "$n" -gt 15 ] || log_info "$(human "$kb") [${verdict}] ${kind} — ${why} — ${path}"
+    done <<< "$LARGE_ROWS"
+    log_info "共 ${total} 個，畫面最多列 15 個"
+    if [ -n "$OUTPUT_FILE" ]; then
+        if (set -C; { printf '大小（MiB）\t判斷\t種類\t依據\t路徑\n'
+             awk -F'\t' -v OFS='\t' 'NF {$1 = int($1 / 1024); print}' <<< "$LARGE_ROWS"; } > "$OUTPUT_FILE"); then
+            log_info "全部結果：${OUTPUT_FILE}"
+        else
+            log_error "寫入失敗，內容不完整：${OUTPUT_FILE}"
+        fi
+    fi
+}
+
+if [ "$LARGE_DEV" = true ]; then
+    report_large_dev
+    [ "$HAD_ERROR" = false ] || exit 1
+    exit 0
+fi
 
 # ============================================================
 # 主流程
