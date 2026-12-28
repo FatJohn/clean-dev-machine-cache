@@ -433,7 +433,9 @@ owner_running() {
         chrome)         pgrep -x "Google Chrome" >/dev/null 2>&1 ;;
         edge)           pgrep -x "Microsoft Edge" >/dev/null 2>&1 ;;
         cursor)         pgrep -x Cursor >/dev/null 2>&1 ;;
-        android_studio) pgrep -f 'Android Studio[^/]*\.app' >/dev/null 2>&1 ;;
+        # 開頭到路徑之間不能有 =：npm 起的 process（例如 MCP server）會把環境變數露在命令列裡，
+        #   PATH 含 Android Studio 的 jbr 時，不加這個條件會被當成 Android Studio 在跑
+        android_studio) pgrep -f '^[^=]*Android Studio[^/]*\.app' >/dev/null 2>&1 ;;
         gradle_daemon)  pgrep -f GradleDaemon >/dev/null 2>&1 ;;
         kotlin_daemon)  pgrep -f KotlinCompileDaemon >/dev/null 2>&1 ;;
         intellij)       pgrep -f 'IntelliJ IDEA[^/]*\.app' >/dev/null 2>&1 ;;
