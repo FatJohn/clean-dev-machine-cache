@@ -175,6 +175,29 @@ else
 fi
 kill "$P3" 2>/dev/null; wait 2>/dev/null; BG_PIDS=""
 
+# as_cache <假 process 的命令列>  那個 process 在跑時 dry-run，把 Android Studio 快取那幾行存到 as.txt。
+#   pgrep 換成「真的 pgrep，但只看這個假 process」，不受真實機器上的 Android Studio 影響
+as_cache() {
+    bash -c 'exec -a "$0" sleep 300' "$1" & P3=$!
+    BG_PIDS="$P3"
+    printf '#!/bin/bash\n/usr/bin/pgrep "$@" | grep -qx %s\n' "$P3" > "$SB/fakebin/pgrep"
+    chmod +x "$SB/fakebin/pgrep"
+    sleep 1
+    run_script "$H" --include-caches 2>&1 | grep "Android Studio 快取 AndroidStudioPreview2025.3" > "$SB/as.txt"
+    kill "$P3" 2>/dev/null; wait "$P3" 2>/dev/null; BG_PIDS=""
+    rm "$SB/fakebin/pgrep"
+}
+echo "[哪些 process 算 Android Studio]"
+setup
+AS="/Applications/Android Studio"; AS="$AS.app/Contents"
+for c in "$AS/jbr/Contents/Home/bin/java --add-opens=java.base/java.lang=ALL-UNNAMED -cp x Main" "/bin/sh $AS/bin/inspect.sh" "$AS/bin/../MacOS/studio inspect" "$HOME/Applications/Android Studio Preview.app/Contents/MacOS/studio" \
+    "/x/tmp/patch-update/jre/bin/java -cp /x/patch.jar -Djava.io.tmpdir=/x/tmp com.intellij.updater.Runner install $AS"; do
+    as_cache "$c"
+    a_log "$SB/as.txt" "會跳過 Android Studio 快取 AndroidStudioPreview2025.3：Android Studio 正在執行" "算：${c}"
+done
+as_cache "npm exec some-mcp@latest HOME=/Users/x PATH=/usr/bin:$AS/jbr/Contents/Home/bin:/bin"
+a_log "$SB/as.txt" "[DRY-RUN] 會清除 Android Studio 快取 AndroidStudioPreview2025.3/caches" "不算：只有 PATH 提到路徑"
+
 echo "[IntelliJ IDEA 在跑]"
 setup
 bash -c 'exec -a "/Applications/IntelliJ IDEA CE''.app/Contents/MacOS/idea" sleep 300' & P5=$!

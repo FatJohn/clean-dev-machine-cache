@@ -67,7 +67,7 @@ a_log "$OUTFILE" "略過（DISABLE_TOOL_COMMANDS）：不執行 xcrun simctl lis
 a_exists "$H/Library/Developer/CoreSimulator/Devices/DEV-1/data" "不經 simctl 時不直接刪 CoreSimulator/Devices"
 if [ -s "$SB/calls.log" ]; then fail "DISABLE_TOOL_COMMANDS 下呼叫了外部工具：$(tr '\n' ';' < "$SB/calls.log")"; else pass "沒有呼叫任何外部工具"; fi
 
-for who in "qemu-system:Android emulator（qemu-system）" "Android Studio[^/]*\\.app:Android Studio"; do
+for who in "qemu-system:Android emulator（qemu-system）" "^[^=]*Android Studio[^/]*\\.app|com\\.intellij\\.updater\\.Runner .*Android Studio[^/]*\\.app:Android Studio"; do
     pat="${who%%:*}"; label="${who#*:}"
     echo "[擁有者在跑（${pat}）：AVD 跳過]"
     mkavd
@@ -121,7 +121,7 @@ a_exists "$H/.android/adbkey" "B 級不碰 adbkey"
 
 echo "[B 級 Android 快取：Android Studio 在跑時跳過]"
 mkandroid_cache
-echo "Android Studio[^/]*\\.app" > "$SB/busy"
+echo "^[^=]*Android Studio[^/]*\\.app|com\\.intellij\\.updater\\.Runner .*Android Studio[^/]*\\.app" > "$SB/busy"
 OUTFILE="$SB/b-android-busy.txt"
 run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
 a_exists "$H/.android/cache/c" "Android Studio 在跑：Android SDK 快取保留"
