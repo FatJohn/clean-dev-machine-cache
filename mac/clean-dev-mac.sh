@@ -7,7 +7,7 @@
 # 預設只報告（dry-run），加 --apply 才真的刪。分四級：
 #   A 級（預設）            沒有副作用，或只是重建成本
 #   B 級（--include-caches） 套件／瀏覽器／IDE 快取與舊版工具鏈，清了要重新下載或重建
-#   C 級（--projects DIR）   專案內久未動過的 build/、.dart_tool 與 node_modules
+#   C 級（--projects DIR 或 --include-projects）   專案內久未動過的 build/、.dart_tool 與 node_modules
 #   D 級（--include-simulators） 刪除所有 iOS 模擬器與 Android AVD（含裡面的資料）、無法使用或已過時的模擬器 runtime
 #
 # 忙碌判斷：每個項目宣告自己的「擁有者 app」，該 app 還在跑就逐項跳過，不等待。
@@ -37,6 +37,8 @@ if [ -z "${CODE_SIGN_CLONE_BASE:-}" ]; then
 fi
 CLAUDE_TMP_DIR="${CLAUDE_TMP_DIR:-/private/tmp/claude-$(id -u)}"
 CLAUDE_TMP_DAYS="${CLAUDE_TMP_DAYS:-1}"
+# 專案放哪裡每個人不同，所以沒有預設值；加 --include-projects 才會用到
+CLEAN_PROJECT_DIRS="${CLEAN_PROJECT_DIRS:-}"
 
 # true = 不執行任何外部清理指令（simctl、brew、npm、pnpm、go、dotnet、dart pub cache gc），只記錄；
 #        也不透過 PATH／預設安裝位置找 Flutter SDK，只認明確設定的 FLUTTER_ROOT
@@ -45,6 +47,7 @@ DISABLE_TOOL_COMMANDS="${DISABLE_TOOL_COMMANDS:-false}"
 DRY_RUN=true
 INCLUDE_CACHES=false
 INCLUDE_SIMULATORS=false
+INCLUDE_PROJECTS=false
 PROJECT_DIRS=""
 STALE_DAYS=30
 
@@ -63,6 +66,8 @@ usage() {
                        （清了會重新下載或重建索引）
   --include-simulators 加跑 D 級：刪除所有 iOS 模擬器（xcrun simctl delete all）與 Android AVD，
                        含模擬器裡的 app 與資料；再刪無法使用或已有更新版本的模擬器 runtime
+  --include-projects   加跑 C 級，目錄取自環境變數 CLEAN_PROJECT_DIRS；
+                       同時有 --projects 時只掃 --projects 指定的
   --projects DIR       加跑 C 級：在 DIR 底下找久未動過的 build/、.dart_tool 與 node_modules
                        可重複指定，或用冒號分隔多個目錄
                        拒絕 ~、/、~ 的上層目錄與 ~/Library 底下；隱藏目錄一律不進去
@@ -78,6 +83,8 @@ usage() {
   CLAUDE_TMP_DIR         Claude Code 暫存目錄（預設 /private/tmp/claude-<UID>）
   CLAUDE_TMP_DAYS        已結束的 session 的 scratchpad 閒置超過幾天才清（預設 1，範圍 1–99999）；
                          還開著的 session 不論多久都不清
+  CLEAN_PROJECT_DIRS     放專案的目錄，冒號分隔多個（沒有預設值）；只有加
+                         --include-projects 才會掃，單獨設定不會多清東西
   DISABLE_TOOL_COMMANDS  設為 true 時不執行 simctl／brew／npm／dart pub cache gc 等外部清理指令
                          （D 級的 iOS 模擬器與 runtime 整項略過）
                          （pub cache 改用路徑清理），且找 Flutter SDK 時只認 FLUTTER_ROOT
@@ -115,6 +122,7 @@ while [ $# -gt 0 ]; do
         --apply)          DRY_RUN=false ;;
         --include-caches) INCLUDE_CACHES=true ;;
         --include-simulators) INCLUDE_SIMULATORS=true ;;
+        --include-projects) INCLUDE_PROJECTS=true ;;
         --projects)
             [ $# -ge 2 ] || { echo "--projects 需要一個目錄參數" >&2; usage; exit 2; }
             add_project_dirs "$2"; shift ;;
@@ -128,6 +136,10 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+if [ "$INCLUDE_PROJECTS" = true ] && [ -z "$PROJECT_DIRS" ]; then
+    PROJECT_DIRS="$CLEAN_PROJECT_DIRS"
+    [ -n "$PROJECT_DIRS" ] || { echo "--include-projects 需要先設定環境變數 CLEAN_PROJECT_DIRS（或改用 --projects DIR）" >&2; exit 2; }
+fi
 is_positive_int "$KEEP_LOGS_DAYS" || { echo "KEEP_LOGS_DAYS 必須是正整數（最小 1）: ${KEEP_LOGS_DAYS}" >&2; exit 2; }
 # 位數上限：天數太大時換算成分鐘會溢位成負數，剛動過的也會被當成閒置
 if ! is_positive_int "$CLAUDE_TMP_DAYS" || [ "${#CLAUDE_TMP_DAYS}" -gt 5 ]; then
@@ -1568,17 +1580,17 @@ scan_project_dir() {
     # 帶 package.json 的東西，照規則掃會把它們的 node_modules 當成專案產物刪掉。
     local phys; phys=$(norm_phys "$root")
     if is_home_or_above "$root"; then
-        log_error "拒絕掃描 ${root}：這是 /、~ 或 ~ 的上層目錄，不是專案目錄。請改指定 ~/Projects 之類的專案資料夾"
+        log_error "拒絕掃描 ${root}：這是 /、~ 或 ~ 的上層目錄，不是專案目錄。請改指定實際放專案的資料夾"
         return 0
     fi
     case "${phys}/" in
         "${HOME_P}/Library/"*)
-            log_error "拒絕掃描 ${root}：~/Library 底下不是專案目錄。請改指定 ~/Projects 之類的專案資料夾"
+            log_error "拒絕掃描 ${root}：~/Library 底下不是專案目錄。請改指定實際放專案的資料夾"
             return 0 ;;
     esac
     case "$(norm_text "$root")/" in
         "${HOME_T}/Library/"*)
-            log_error "拒絕掃描 ${root}：~/Library 底下不是專案目錄。請改指定 ~/Projects 之類的專案資料夾"
+            log_error "拒絕掃描 ${root}：~/Library 底下不是專案目錄。請改指定實際放專案的資料夾"
             return 0 ;;
     esac
     log_info "掃描 ${root}（maxdepth 4，門檻 ${STALE_DAYS} 天）"
@@ -1655,7 +1667,7 @@ log_blank
 if [ -n "$PROJECT_DIRS" ]; then
     run_tier_c
 else
-    log_skip "=== C 級：未指定 --projects，略過 ==="
+    log_skip "=== C 級：未指定 --projects 或 --include-projects，略過 ==="
 fi
 log_blank
 

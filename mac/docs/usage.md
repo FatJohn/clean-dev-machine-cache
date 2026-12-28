@@ -23,6 +23,7 @@ log 寫在 `~/logs/clean-dev-mac/`。
 | `--apply` | 真的刪除；沒有這個旗標時只報告 |
 | `--include-caches` | 加跑 B 級 |
 | `--include-simulators` | 加跑 D 級：刪除所有 iOS 模擬器與 Android AVD（含裡面的 app 與資料）、無法使用或已過時的模擬器 runtime |
+| `--include-projects` | 加跑 C 級，目錄取自 `CLEAN_PROJECT_DIRS`；沒設就以 exit code 2 結束。同時有 `--projects` 時只掃 `--projects` 指定的 |
 | `--projects DIR` | 加跑 C 級；可重複指定，或用冒號分隔多個目錄。DIR 不做 glob 展開；`~`、`/`、`~` 的上層目錄與 `~/Library` 底下會被拒絕（見 C 級） |
 | `--stale-days N` | C 級的門檻天數（預設 30，最小 1）；天數語意見[天數怎麼算](#天數怎麼算) |
 | `-h`, `--help` | 顯示說明 |
@@ -38,6 +39,7 @@ log 寫在 `~/logs/clean-dev-mac/`。
 | `CODE_SIGN_CLONE_BASE` | `$(dirname $(getconf DARWIN_USER_TEMP_DIR))/X` | Chrome／Edge code_sign_clone 的上層目錄 |
 | `CLAUDE_TMP_DIR` | `/private/tmp/claude-<UID>` | Claude Code 暫存目錄 |
 | `CLAUDE_TMP_DAYS` | 1 | 已結束的 Claude Code session 的 scratchpad 閒置超過幾天才清，範圍 1–99999；還開著的不論多久都不清 |
+| `CLEAN_PROJECT_DIRS` | 未設 | 放專案的目錄，冒號分隔多個；加 `--include-projects` 才會掃，單獨設定不會多清東西。拒絕規則與 `--projects` 相同 |
 | `DISABLE_TOOL_COMMANDS` | false | 設為 `true` 時不執行 simctl、brew、npm、pnpm、go、dotnet、`dart pub cache gc` 等外部指令（連 `pnpm store path`、`go env`、`simctl list devices` 這種只查詢的也不跑），log 記「略過（DISABLE_TOOL_COMMANDS）」；D 級的 iOS 模擬器與 runtime 整項略過（不改成直接刪目錄）；pub cache 改走路徑清理，log 記「DISABLE_TOOL_COMMANDS=true，不執行 dart pub cache gc，改用路徑清理」；找 Flutter SDK 時也只認 `FLUTTER_ROOT`，不看 PATH 與預設安裝位置 |
 | `FLUTTER_ROOT` | 未設 | Flutter SDK 根目錄，B 級會清它的 `bin/cache`。沒設時依序找 PATH 上的 `flutter`、`~/development/flutter`、`~/flutter`、`~/sdk/flutter`、`/opt/flutter`。有設就只用它，驗證不過就不清、也不改找別的位置 |
 | `PUB_CACHE` | `~/.pub-cache` | pub cache 位置；要通過驗證才清（見 B 級說明） |
@@ -215,14 +217,24 @@ npm、pnpm、Go、.NET 用官方指令；pub cache 有 `dart` 時用官方的 `d
   `npx playwright install` 才能恢復，所以留給人手動處理，
   步驟見 [disk-space-knowledge.md 的 Playwright 一節](disk-space-knowledge.md#playwright)。
 
-### C 級：`--projects DIR`，專案內久未動過的產物
+### C 級：`--projects DIR` 或 `--include-projects`，專案內久未動過的產物
+
+每個人放專案的位置不同，script 沒有預設目錄。只跑一次就用 `--projects`；固定的位置寫進 `~/.zshrc`，之後加
+`--include-projects` 就好：
+
+```bash
+export CLEAN_PROJECT_DIRS="$HOME/work:$HOME/side-projects"   # 換成你的目錄
+./clean-dev-mac.sh --include-projects
+```
+
+launchd 與 cron 不讀 `~/.zshrc`，排程要用時把變數寫進排程設定，或直接用 `--projects`。
 
 在每個 DIR 底下用 `find -maxdepth 4` 找專案，並跳過（prune）DIR 底下所有隱藏目錄（`.git`、`.cursor`、
 `.npm` 等以 `.` 開頭的）以及 `node_modules`、`build`、`Pods`，避免往深處爬、也避免把編輯器外掛或 npx 快取
 裡的 `node_modules` 當成專案產物。DIR 本身是隱藏目錄時照樣掃，只是不進它底下的隱藏目錄。
 
 DIR 是 `/`、`~`、`~` 的上層目錄（例如 `/Users`），或在 `~/Library` 底下時，拒絕掃描這個 DIR：記 ERROR
-並建議改指定 `~/Projects` 之類的專案資料夾，其他等級與其他 DIR 照跑，最後 exit code 1。比對時會先正規化
+並提示改指定實際放專案的資料夾，其他等級與其他 DIR 照跑，最後 exit code 1。比對時會先正規化
 （去掉結尾 `/`、`//`、`/.`，並解析 symlink）。`--projects` 的參數不做 glob 展開，`"~/p*"` 會被當成字面上的
 目錄名稱。
 
@@ -334,8 +346,8 @@ analysis server，而它就是從 `bin/cache/dart-sdk` 執行的，也會讀 pub
 - **每月一次**：先跑 dry-run 看清單，確認沒問題再加 `--apply`（在 `mac/` 目錄執行）。
 
   ```bash
-  ./clean-dev-mac.sh --include-caches --projects ~/Projects
-  ./clean-dev-mac.sh --apply --include-caches --projects ~/Projects
+  ./clean-dev-mac.sh --include-caches --include-projects           # 專案目錄見 C 級的 CLEAN_PROJECT_DIRS
+  ./clean-dev-mac.sh --apply --include-caches --include-projects
   ```
 
 - **磁碟吃緊時**：先結束 Xcode、Chrome、Android Studio 再跑，否則對應項目會被跳過；

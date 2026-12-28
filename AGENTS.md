@@ -22,7 +22,7 @@
 - `unsafe_path`（內部用 `is_home_or_above`）拒絕空字串、`/`、HOME 與 HOME 的上層，比對前先正規化並解析 symlink。
 - `FLUTTER_ROOT` 要通過 `is_flutter_sdk`、`PUB_CACHE` 要通過 `is_pub_cache` 才清；明確設定的值驗不過就整項略過，
   不改找別的路徑。
-- `--projects`（`scan_project_dir`）拒絕 `/`、HOME、HOME 的上層與 `~/Library` 底下，掃描時 prune 所有隱藏目錄。
+- `--projects` 與 `CLEAN_PROJECT_DIRS`（都經 `scan_project_dir`）拒絕 `/`、HOME、HOME 的上層與 `~/Library` 底下，掃描時 prune 所有隱藏目錄。
 - 要清的路徑本身是 symlink 就略過，不跟進去、也不刪 symlink 本身（`clean`／`clean_older` 的 `-L` 檢查）。
 - 中間層 symlink 也略過：`clean`／`clean_older` 經 `symlink_parent` 從起點往下逐層查 `-L`，起點本身不查。
   起點預設是 HOME（HOME 可以是 symlink）；通過結構驗證的根目錄由呼叫端傳入當起點：pub cache（`is_pub_cache`，
