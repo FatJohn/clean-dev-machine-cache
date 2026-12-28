@@ -105,7 +105,7 @@ D 級（`--include-simulators`）只跑 `simctl runtime delete --unusable`（無
 
 | 項目 | 路徑 | 典型大小 | 是什麼 | 怎麼清 | 代價 | script |
 |---|---|---|---|---|---|---|
-| system-images | `~/Library/Android/sdk/system-images` | 每個 2–8 GB（實例 21.56） | emulator 的系統映像 | `sdkmanager --uninstall` | 建該版本的 AVD 要重新下載 | D 級只報告大小 |
+| system-images | `~/Library/Android/sdk/system-images` | 每個 2–8 GB（實例 21.56） | emulator 的系統映像 | `sdkmanager --uninstall` | 建該版本的 AVD 要重新下載 | B（每種留最新版與 AVD 在用的）；D 級只報告大小 |
 | AVD | `~/.android/avd/*.avd` | 每台數 GB（實例兩台 18.61） | 模擬器的使用者資料與快照；`userdata-qemu.img.qcow2` 隨模擬器內安裝的 app 與資料長大，刪檔後不會縮回 | 不用的 AVD：Device Manager 刪除，或 `avdmanager delete avd -n <名稱>`；還要用的：Device Manager 的「Wipe Data」 | 模擬器內資料全失 | A 只報告；D 清空整個 `~/.android/avd` |
 | AVD 快照 | `~/.android/avd/<名稱>.avd/snapshots/default_boot/ram.bin` | 約等於模擬器 RAM（實例各約 3.8） | Quick Boot 用的記憶體快照 | 刪 `snapshots/default_boot`，或 AVD 設定改成 Cold Boot | 下次開機變慢 | D（隨 AVD 一起刪） |
 | Android SDK／build 快取 | `~/.android/cache`、`~/.android/build-cache` | 數百 MB | sdkmanager 下載快取、舊版 AGP 的 build cache | 刪除 | 重新下載或重建 | B |
@@ -246,7 +246,7 @@ script 不涵蓋：volume 裡可能有資料，一定要先看過 `docker system
 |---|---|---|---|---|---|---|
 | Claude desktop VM | `~/Library/Application Support/Claude/vm_bundles` | 實例 11.24（`rootfs.img` 8.93） | desktop app 執行本機工作用的 VM 映像 | 結束 app 後刪除 `vm_bundles` | 下次使用相關功能時重新下載 | 不涵蓋 |
 | Claude desktop Cache | `~/Library/Application Support/Claude/Cache` | 實例 1.17 | app 快取 | 結束 app 後刪除 | 無 | 不涵蓋 |
-| Claude Code 暫存 | `/private/tmp/claude-<UID>` | 實例 4.60 | 各 session 的暫存與 scratchpad | 刪除超過一週的 session 目錄 | 無法回頭看舊 session 的暫存檔 | A（7 天） |
+| Claude Code 暫存 | `/private/tmp/claude-<UID>` | 實例 4.60；多個 session 平行跑測試副本時 4 天到 44 | 各 session 的暫存與 scratchpad | 刪除已結束 session 的目錄 | 無法回頭看舊 session 的暫存檔 | A（scratchpad 閒置 1 天，其他 7 天） |
 | Claude Code 對話紀錄 | `~/.claude/projects` | 實例 2.41；大量用 subagent 時可到 10 GB（subagent transcript 在各 session 的 `subagents/` 底下） | 各專案的 session transcript | 在 `~/.claude/settings.json` 設 `cleanupPeriodDays`（預設 30）讓它自動清；或刪除舊的 `.jsonl` | 無法 resume 舊 session | A 只報告 |
 | Codex 對話紀錄 | `~/.codex/sessions`、`~/.codex/thread_history_*.sqlite` | 數百 MB 到數 GB | Codex 的 session 紀錄，`sessions` 依年／月分目錄 | 刪除舊的年／月目錄 | 無法 resume 舊 session | A 只報告（`sessions`） |
 | Codex CLI 舊版本 | `~/.codex/packages/standalone/releases` | 每版約 270 MB（實例 24 版 6.45） | 自動更新留下的各版本 | 保留 `current` 指向的版本、最新的穩定版與無法辨識的名稱（去掉平台後綴後，整串不符穩定版或預發行版格式的），其餘刪除 | 無 | A |

@@ -39,6 +39,10 @@
 - Codex 版本名稱由 `codex_kind` 去掉平台後綴後整串比對，認不出來的判成 unknown 一律保留。
   `tier_a_codex_releases` 永遠保留 current 指向的版本與最新版（`codex_newest`；有穩定版時是最新穩定版），
   解析不到 current 就整項略過。
+- Claude Code scratchpad（`s/<編號>`）只在確定所屬 session 已結束時才刪。目錄名是編號、不是 session id，
+  對照只在對話紀錄的 `scratchpadDirectory`；有任何一個開著的 session 對不到就整項略過，不退回只看 mtime。
+  `claude -p`（`entrypoint` 是 `sdk-cli`）沒有自己的 scratchpad，對不到是正常的（2026-12-28 實查近 3 天：互動 162 個全有、`-p` 119 個全無）。
+- Android system-images 只刪「同一種裡不是最新、也沒有 AVD 在用」的；有 AVD 讀不出映像就整項略過。
 - `DISABLE_TOOL_COMMANDS=true` 時任何外部指令都不執行，連 `pnpm store path`、`go env` 這類查詢型呼叫也由
   `tools_disabled` 擋掉；`detect_flutter_root` 此時只認明確設定的 `FLUTTER_ROOT`。
   需要工具回傳路徑的項目，判斷要放在取路徑之前。

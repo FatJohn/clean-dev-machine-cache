@@ -12,7 +12,7 @@
 #
 # 忙碌判斷：每個項目宣告自己的「擁有者 app」，該 app 還在跑就逐項跳過，不等待。
 #
-# 刻意不清（手動步驟見 docs/disk-space-knowledge.md）：垃圾桶、Android system-images（D 級只報告）／NDK、
+# 刻意不清（手動步驟見 docs/disk-space-knowledge.md）：垃圾桶、Android NDK、
 # 仍可使用且沒有更新版本的 iOS simulator runtime、Claude desktop VM、Chrome 裝置端 AI 模型、Docker、~/Library/Application Support 的 app 資料、
 # Time Machine 本機快照、Xcode Archives。
 #
@@ -36,6 +36,7 @@ if [ -z "${CODE_SIGN_CLONE_BASE:-}" ]; then
     fi
 fi
 CLAUDE_TMP_DIR="${CLAUDE_TMP_DIR:-/private/tmp/claude-$(id -u)}"
+CLAUDE_TMP_DAYS="${CLAUDE_TMP_DAYS:-1}"
 
 # true = 不執行任何外部清理指令（simctl、brew、npm、pnpm、go、dotnet、dart pub cache gc），只記錄；
 #        也不透過 PATH／預設安裝位置找 Flutter SDK，只認明確設定的 FLUTTER_ROOT
@@ -57,7 +58,8 @@ usage() {
 預設只報告會清什麼、可釋放多少（dry-run），不刪任何東西。
 
   --apply              真的刪除
-  --include-caches     加跑 B 級：套件管理器、瀏覽器與 IDE 快取、舊版工具鏈
+  --include-caches     加跑 B 級：套件管理器、瀏覽器與 IDE 快取、舊版工具鏈、
+                       沒有 AVD 在用的舊版 Android system-images
                        （清了會重新下載或重建索引）
   --include-simulators 加跑 D 級：刪除所有 iOS 模擬器（xcrun simctl delete all）與 Android AVD，
                        含模擬器裡的 app 與資料；再刪無法使用或已有更新版本的模擬器 runtime
@@ -74,6 +76,8 @@ usage() {
   CODE_SIGN_CLONE_BASE   Chrome／Edge code_sign_clone 的上層目錄
                          （預設 $(dirname $(getconf DARWIN_USER_TEMP_DIR))/X）
   CLAUDE_TMP_DIR         Claude Code 暫存目錄（預設 /private/tmp/claude-<UID>）
+  CLAUDE_TMP_DAYS        已結束的 session 的 scratchpad 閒置超過幾天才清（預設 1，最小 1）；
+                         還開著的 session 不論多久都不清
   DISABLE_TOOL_COMMANDS  設為 true 時不執行 simctl／brew／npm／dart pub cache gc 等外部清理指令
                          （D 級的 iOS 模擬器與 runtime 整項略過）
                          （pub cache 改用路徑清理），且找 Flutter SDK 時只認 FLUTTER_ROOT
@@ -125,6 +129,7 @@ while [ $# -gt 0 ]; do
 done
 
 is_positive_int "$KEEP_LOGS_DAYS" || { echo "KEEP_LOGS_DAYS 必須是正整數（最小 1）: ${KEEP_LOGS_DAYS}" >&2; exit 2; }
+is_positive_int "$CLAUDE_TMP_DAYS" || { echo "CLAUDE_TMP_DAYS 必須是正整數（最小 1）: ${CLAUDE_TMP_DAYS}" >&2; exit 2; }
 
 # ============================================================
 # 路徑正規化與 HOME 防呆（在建立 log 之前：HOME 不對就什麼都不做）
@@ -655,17 +660,96 @@ $(find "$releases" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort -
 EOF
 }
 
+# 還開著的 Claude Code session。結果放全域變數（呼叫端要同時拿到清單與原因）：
+#   CLAUDE_OPEN     前後都有空白的清單，含 session id 與 scratchpad 編號（s/<編號>）
+#   CLAUDE_UNKNOWN  非空＝有 session 對不到 scratchpad，內容是原因；此時 s/ 底下一律不能刪
+# scratchpad 的目錄名是編號，不是 session id；對照只寫在該 session 的對話紀錄（scratchpadDirectory）。
+# claude -p（entrypoint 是 sdk-cli）沒有自己的 scratchpad，對不到是正常的。
+claude_open_sessions() {
+    local cfg="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}" f json pid sid pads
+    CLAUDE_OPEN=" "
+    CLAUDE_UNKNOWN=""
+    if [ ! -d "${cfg}/sessions" ]; then
+        CLAUDE_UNKNOWN="找不到 ${cfg}/sessions"
+        return 0
+    fi
+    for f in "${cfg}"/sessions/*.json; do
+        [ -f "$f" ] || continue
+        json=$(tr '\n' ' ' < "$f" 2>/dev/null)
+        pid=$(printf '%s\n' "$json" | sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+        sid=$(printf '%s\n' "$json" | sed -n 's/.*"sessionId"[[:space:]]*:[[:space:]]*"\([0-9A-Za-z-][0-9A-Za-z-]*\)".*/\1/p')
+        if [ -z "$pid" ] || [ -z "$sid" ]; then
+            CLAUDE_UNKNOWN="讀不懂 ${f}"
+            continue
+        fi
+        kill -0 "$pid" 2>/dev/null || continue
+        CLAUDE_OPEN="${CLAUDE_OPEN}${sid} "
+        pads=$(cat "${cfg}"/projects/*/"${sid}.jsonl" 2>/dev/null \
+            | grep -o '"scratchpadDirectory":"[^"]*/s/[0-9]*/scratchpad"' \
+            | sed 's|.*/s/\([0-9]*\)/scratchpad"$|\1|' | sort -u | tr '\n' ' ')
+        if [ -n "$pads" ]; then
+            CLAUDE_OPEN="${CLAUDE_OPEN}${pads}"
+        else
+            case "$json" in
+                *'"sdk-cli"'*) ;;
+                *) CLAUDE_UNKNOWN="session ${sid}（pid ${pid}）還開著，但查不到它的 scratchpad" ;;
+            esac
+        fi
+    done
+}
+
+# clean_claude_sessions <目錄> <天數> <描述>  刪第一層的項目，保留：名稱在 CLAUDE_OPEN 裡的、
+#   裡面任何東西在 N 天內改過的、有 process 開著裡面檔案或以它為 cwd 的（CLAUDE_USED）
+clean_claude_sessions() {
+    local dir="$1" days="$2" desc="$3" d name mins real open=0 recent=0 used=0
+    mins=$(days_to_min "$days")
+    real=$(cd "$dir" 2>/dev/null && pwd -P) || return 0
+    while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        name=$(basename "$d")
+        case "$CLAUDE_OPEN" in *" ${name} "*) open=$((open + 1)); continue ;; esac
+        if [ -n "$(find "$d" -mmin "-${mins}" -print -quit 2>/dev/null)" ]; then
+            recent=$((recent + 1)); continue
+        fi
+        case "${CLAUDE_USED}"$'\n' in
+            *"n${real}/${name}/"*|*"n${real}/${name}"$'\n'*) used=$((used + 1)); continue ;;
+        esac
+        clean purge "$d" "${desc}/${name}"
+    done <<EOF
+$(find "$dir" -mindepth 1 -maxdepth 1 2>/dev/null)
+EOF
+    # 專案目錄可能有上百個，保留的份數只在 s/ 印
+    if [ "$(basename "$dir")" = s ]; then
+        log_info "${desc}：保留 $((open + recent + used)) 份（session 還開著 ${open}、${days} 天內動過 ${recent}、有程式在用 ${used}）"
+    fi
+}
+
 tier_a_claude_tmp() {
-    # 第一層是專案目錄、第二層才是各 session；對每個專案只清超過 7 天的 session，
-    # 避免整個專案目錄被刪掉時連帶清掉還在跑的 session。
+    # 兩種版面：s/<編號>/scratchpad（各 session 的工作副本，一天就能長到數十 GB）與
+    # <專案>/<session id>（工具輸出，很小）。只刪第二層，不刪第一層目錄本身。
     if [ ! -d "$CLAUDE_TMP_DIR" ]; then
         log_skip "不存在，略過：Claude Code 暫存（${CLAUDE_TMP_DIR}）"
         return 0
     fi
-    local project
+    local project name all
+    claude_open_sessions
+    # lsof 有讀不到的項目時會回非 0 但仍印出其餘結果，所以看有沒有輸出，不看 exit code
+    all=$(/usr/sbin/lsof -nP -Fn -u "$(id -u)" 2>/dev/null)
+    if [ -z "$all" ]; then
+        log_warn "lsof 沒有輸出，無法確認有沒有程式在用，Claude Code 暫存整項略過"
+        return 0
+    fi
+    CLAUDE_USED=$(grep -F "$(basename "$CLAUDE_TMP_DIR")/" <<< "$all")
     while IFS= read -r project; do
         [ -n "$project" ] || continue
-        clean_older "$project" 7 "Claude Code 暫存 $(basename "$project")"
+        name=$(basename "$project")
+        if [ "$name" != s ]; then
+            clean_claude_sessions "$project" 7 "Claude Code 暫存 ${name}"
+        elif [ -n "$CLAUDE_UNKNOWN" ]; then
+            log_warn "無法確認哪些 scratchpad 還在用，整項略過：${project} — $(human "$(dir_kb "$project")")（${CLAUDE_UNKNOWN}）"
+        else
+            clean_claude_sessions "$project" "$CLAUDE_TMP_DAYS" "Claude Code scratchpad"
+        fi
     done <<EOF
 $(find "$CLAUDE_TMP_DIR" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
 EOF
@@ -1075,6 +1159,58 @@ clean_robolectric_android_all() {
     [ "$found" = true ] || log_skip "沒有 android-all，略過：${desc}"
 }
 
+# Android system-images（每個 2–8 GB）：同一種（<tag>/<abi>）只保留版本最新的一個。
+#   有 AVD 在用的、名稱不是純數字版本的（37.2-beta3 等）一律保留；任何一個 AVD 讀不出用哪個映像就整項略過。
+clean_old_system_images() {
+    local root="$1" avd="$2" desc="Android system-image" tab='	' cfg image inuse=" " list="" path rel ver group newest
+    if [ -L "$root" ] || [ ! -d "$root" ]; then
+        log_skip "不存在或是 symlink，略過：${desc}（${root}）"
+        return 0
+    fi
+    # .ini 的 path= 可以把 AVD 指到別處；gradle managed device 的 AVD 在下一層，所以不只看第一層
+    while IFS= read -r cfg; do
+        [ -n "$cfg" ] || continue
+        image=$(sed -n 's/^image\.sysdir\.1[[:space:]]*=[[:space:]]*//p' "$cfg" 2>/dev/null)
+        image="${image%/}"
+        case "$image" in
+            *system-images/*/*/*) inuse="${inuse}${image##*system-images/} " ;;
+            *) log_warn "讀不出這個 AVD 用哪個映像，${desc} 整項略過：${cfg}"; return 0 ;;
+        esac
+    done <<EOF
+$({
+    find "$avd" -name '*.avd' -prune -exec printf '%s/config.ini\n' {} \;
+    find "$avd" -name '*.ini' -not -path '*.avd/*' -exec sed -n 's|^path[[:space:]]*=[[:space:]]*\(.*\)$|\1/config.ini|p' {} \;
+} 2>/dev/null | sort -u)
+EOF
+
+    for path in "$root"/android-*/*/*; do
+        [ -d "$path" ] && [ ! -L "$path" ] || continue
+        rel="${path#"${root}"/}"
+        ver="${rel%%/*}"; ver="${ver#android-}"; group="${rel#*/}"
+        if ! [[ "$ver" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            log_info "${desc}：不是正式版本號，保留 ${rel}"
+            continue
+        fi
+        list="${list}${group}${tab}${ver}
+"
+    done
+    while IFS="$tab" read -r group ver; do
+        [ -n "$group" ] || continue
+        rel="android-${ver}/${group}"
+        newest=$(awk -F'\t' -v g="$group" '$1 == g {print $2}' <<< "$list" | sort -V | tail -n 1)
+        if [ "$ver" = "$newest" ]; then
+            log_info "${desc}：保留最新版 ${rel}"
+        else
+            case "$inuse" in
+                *" ${rel} "*) log_info "${desc}：有 AVD 在用，保留 ${rel}" ;;
+                *) clean purge "${root}/${rel}" "${desc} 舊版本 ${rel}" ;;
+            esac
+        fi
+    done <<EOF
+${list}
+EOF
+}
+
 # Kotlin／Android：舊版工具鏈與 IDE 快取，清了只是下次用到時重新下載或重建索引
 tier_b_kotlin_android() {
     skip_if_busy "" "Kotlin/Native 舊版本" gradle_daemon kotlin_daemon android_studio intellij \
@@ -1087,6 +1223,9 @@ tier_b_kotlin_android() {
     local rl="${HOME}/.m2/repository/org/robolectric"
     skip_if_busy "" "Robolectric android-all" gradle_daemon android_studio intellij \
         || clean_robolectric_android_all "$rl"
+
+    skip_if_busy "" "Android system-images 舊版本" android_studio emulator gradle_daemon \
+        || clean_old_system_images "${HOME}/Library/Android/sdk/system-images" "${HOME}/.android/avd"
 }
 
 # 來自 Mole（tw93/mole lib/clean/dev.sh）的開發工具快取：全部是下載或建置快取，清了會重新下載或重建，
@@ -1237,7 +1376,7 @@ tier_d_ios_simulators() {
 }
 
 # Android AVD：整個 ~/.android/avd 清空（每台模擬器的 .avd 目錄與 .ini，含快照與模擬器內資料）。
-#   system-images 只報告：刪了要重新下載才能建新的 AVD，留給人用 sdkmanager 處理
+#   system-images 在這一級只報告大小；舊版本由 B 級清（clean_old_system_images）
 tier_d_android_avd() {
     local avd="${HOME}/.android/avd"
     skip_if_busy "$avd" "Android AVD" android_studio emulator \
@@ -1245,7 +1384,7 @@ tier_d_android_avd() {
 
     local images="${HOME}/Library/Android/sdk/system-images"
     if [ -d "$images" ]; then
-        log_info "[只報告] Android system-images — $(human "$(dir_kb "$images")") — ${images}（手動移除方式見 docs/disk-space-knowledge.md）"
+        log_info "[只報告] Android system-images — $(human "$(dir_kb "$images")") — ${images}（舊版本用 --include-caches 清，其餘手動移除方式見 docs/disk-space-knowledge.md）"
     fi
 }
 
