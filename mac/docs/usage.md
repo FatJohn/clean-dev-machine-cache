@@ -37,7 +37,7 @@ log 寫在 `~/logs/clean-dev-mac/`。
 | `KEEP_LOGS_DAYS` | 30 | log 保留天數，最小 1 |
 | `CODE_SIGN_CLONE_BASE` | `$(dirname $(getconf DARWIN_USER_TEMP_DIR))/X` | Chrome／Edge code_sign_clone 的上層目錄 |
 | `CLAUDE_TMP_DIR` | `/private/tmp/claude-<UID>` | Claude Code 暫存目錄 |
-| `CLAUDE_TMP_DAYS` | 1 | 已結束的 Claude Code session 的 scratchpad 閒置超過幾天才清，最小 1；還開著的不論多久都不清 |
+| `CLAUDE_TMP_DAYS` | 1 | 已結束的 Claude Code session 的 scratchpad 閒置超過幾天才清，範圍 1–99999；還開著的不論多久都不清 |
 | `DISABLE_TOOL_COMMANDS` | false | 設為 `true` 時不執行 simctl、brew、npm、pnpm、go、dotnet、`dart pub cache gc` 等外部指令（連 `pnpm store path`、`go env`、`simctl list devices` 這種只查詢的也不跑），log 記「略過（DISABLE_TOOL_COMMANDS）」；D 級的 iOS 模擬器與 runtime 整項略過（不改成直接刪目錄）；pub cache 改走路徑清理，log 記「DISABLE_TOOL_COMMANDS=true，不執行 dart pub cache gc，改用路徑清理」；找 Flutter SDK 時也只認 `FLUTTER_ROOT`，不看 PATH 與預設安裝位置 |
 | `FLUTTER_ROOT` | 未設 | Flutter SDK 根目錄，B 級會清它的 `bin/cache`。沒設時依序找 PATH 上的 `flutter`、`~/development/flutter`、`~/flutter`、`~/sdk/flutter`、`/opt/flutter`。有設就只用它，驗證不過就不清、也不改找別的位置 |
 | `PUB_CACHE` | `~/.pub-cache` | pub cache 位置；要通過驗證才清（見 B 級說明） |
@@ -61,7 +61,7 @@ dry-run 的總量是估計值：B 級用官方指令清的項目以目前目錄�
 | CoreSimulator logs | `~/Library/Logs/CoreSimulator` | 清空內容 | Xcode、Simulator |
 | Codex CLI 舊版本 | `~/.codex/packages/standalone/releases/*` | 保留 `current` 指到的版本與最新的穩定版（完全沒有穩定版時保留最新的預發行版）；無法辨識的名稱一律保留，其餘刪除 | — |
 | Claude Code scratchpad | `$CLAUDE_TMP_DIR/s/<編號>` | session 已結束、閒置超過 `CLAUDE_TMP_DAYS` 天（預設 1）的刪除（見表下說明） | 還開著的 session、正在用裡面檔案的程式 |
-| Claude Code 其他暫存 | `$CLAUDE_TMP_DIR/<專案>/<session>` | 每個專案目錄下閒置超過 7 天的刪除；還開著的 session 保留 | 同上 |
+| Claude Code 其他暫存 | `$CLAUDE_TMP_DIR/<專案>/<session>` | 每個專案目錄下閒置超過 7 天的刪除；還開著的 session 保留（見表下說明） | 同上 |
 | Homebrew | — | `brew cleanup --prune=all`（dry-run 用 `-n`） | — |
 | Codex runtime 安裝暫存 | `~/.cache/codex-runtimes/codex-runtime-install-*` | 超過 1 天的才刪 | — |
 | CoreSimulator 快取 | `~/Library/Developer/CoreSimulator/Caches` | 清空內容（dyld shared cache 等，會重建） | Xcode、Simulator、開機中的模擬器、xcodebuild |
@@ -90,10 +90,17 @@ dry-run 的總量是估計值：B 級用官方指令清的項目以目前目錄�
     它的 scratchpad 編號從該 session 的對話紀錄（`scratchpadDirectory`）查。
   - 有開著的 session 查不到對照、登記檔讀不懂或沒有 `sessions` 目錄時，`s/` 整項略過並印出原因。
     剛開、還沒送過訊息的 session 就會這樣，送一則訊息或關掉它再跑。
+  - 查不到所屬 session 的 scratchpad 一律保留，並印出份數：可能是用另一個 `CLAUDE_CONFIG_DIR` 開的 session，
+    也可能是對話紀錄已過保留天數被 Claude Code 清掉。確定不要的手動刪。
+  - 每一份刪除前會先改名成 `s/.cleaning-<編號>` 再重查一次；途中 session 又開了、或變得無法確認，就改回原名保留。
+    重查完、正在刪的那一份若這時才 resume，內容救不回來，等同刪完才 resume；跑 `--apply` 時別 resume 閒置超過期限的 session。
+    中斷留下的 `.cleaning-*` 下次執行時照同樣的規則處理。
   - 「閒置」看目錄裡所有檔案的 mtime，任何一個在期限內改過就保留；對裡面的 clone 跑 `git status` 也會更新 `.git/index`。
   - 交接筆記若引用已結束 session 的 scratchpad，超過天數一樣會刪：要留的檔案先搬出來。
   - dry-run 與 `--apply` 都會印出 scratchpad 保留幾份、各因為什麼。
 - **Claude Code 其他暫存**的第一層是專案目錄、第二層才是各 session，script 不直接刪整個專案目錄。
+  還開著的 session 同樣看登記檔：登記檔讀不到或讀不懂時整項略過；沒有 `sessions` 目錄時沒有登記可看，只依 7 天與有沒有程式在用判斷。
+- `CLAUDE_TMP_DIR` 是 `~` 或 `~` 的上層時，兩種暫存都拒絕清理並以錯誤結束。
 - **只報告的三項**清了會掉資料或要改設定，所以只印大小：AVD 要縮小用 Android Studio Device Manager 的
   「Wipe Data」（模擬器內資料會消失），整個不要了用 D 級（`--include-simulators`）全部清空；Claude Code 對話紀錄由 `~/.claude/settings.json` 的 `cleanupPeriodDays`
   控制保留天數（預設 30）；Codex 對話紀錄依年／月分目錄，要清就手動刪舊的。
@@ -186,7 +193,9 @@ npm、pnpm、Go、.NET 用官方指令；pub cache 有 `dart` 時用官方的 `d
   專案若釘在被刪的舊版 Kotlin，下次 build 會重新下載該版（每版約 1 GB）。
 - **Android system-images** 依種類（`<tag>/<abi>`，例如 `google_apis/arm64-v8a`）分組，每組只保留版本最新的一個。
   下列一律保留：有 AVD 在用的（看每個 AVD `config.ini` 的 `image.sysdir.1`，含 Gradle managed device 與 `.ini` 指到別處的 AVD）、
-  名稱不是純數字版本的（`android-37.2-beta3`）。任何一個 AVD 讀不出用哪個映像就整項略過。
+  名稱不是純數字版本的（`android-37.2-beta3`）、沒有 `system.img` 的（安裝不完整，也不算最新版）。
+  AVD 從 `~/.android/avd` 與 `ANDROID_AVD_HOME`、`ANDROID_USER_HOME`、`ANDROID_EMULATOR_HOME`、`ANDROID_SDK_HOME`、
+  `ANDROID_PREFS_ROOT` 指到的位置找；這些位置讀不到（例如外接碟沒掛載），或任何一個 AVD 讀不出用哪個映像，就整項略過。
   專案的測試腳本若指定舊版，下次跑會重新下載該版（下載約 1.5 GB，解開後 2–8 GB）。
 - **Kotlin LSP workspace 索引**是 `kotlin-lsp` 為每個開過的專案建的索引（每份約 200 MB），判斷依據是
   目錄裡所有檔案與子目錄的 mtime：任何一個在 14 天內改過就保留（LSP 只改深層的檔案，第一層目錄的 mtime
@@ -266,7 +275,7 @@ DIR 是 `/`、`~`、`~` 的上層目錄（例如 `/Users`），或在 `~/Library
 
 所有「超過 N 天」都是指 mtime 早於「執行當下往前 N×24 小時」，用 `find -mmin +(N×1440)` 判斷。
 不用 `find -mtime +N`：實測 macOS 的 `-mtime +N` 要超過 N+1 天才命中（`-mtime +1` 要超過 48 小時才命中），比字面多一天。
-適用於 `--stale-days`（最小 1）、`KEEP_LOGS_DAYS`（最小 1）、Claude Code scratchpad 的 `CLAUDE_TMP_DAYS`（最小 1）、Claude Code 其他暫存的 7 天、Codex runtime 安裝暫存的
+適用於 `--stale-days`（最小 1）、`KEEP_LOGS_DAYS`（最小 1）、Claude Code scratchpad 的 `CLAUDE_TMP_DAYS`（1–99999）、Claude Code 其他暫存的 7 天、Codex runtime 安裝暫存的
 1 天、Kotlin LSP workspace 索引的 14 天、各平台 DeviceSupport 的 90 天。例如 `--stale-days 1` 時，25 小時前的 `build/` 會清、
 23 小時前的不會。
 

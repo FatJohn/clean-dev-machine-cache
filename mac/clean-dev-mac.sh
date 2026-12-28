@@ -76,7 +76,7 @@ usage() {
   CODE_SIGN_CLONE_BASE   Chrome／Edge code_sign_clone 的上層目錄
                          （預設 $(dirname $(getconf DARWIN_USER_TEMP_DIR))/X）
   CLAUDE_TMP_DIR         Claude Code 暫存目錄（預設 /private/tmp/claude-<UID>）
-  CLAUDE_TMP_DAYS        已結束的 session 的 scratchpad 閒置超過幾天才清（預設 1，最小 1）；
+  CLAUDE_TMP_DAYS        已結束的 session 的 scratchpad 閒置超過幾天才清（預設 1，範圍 1–99999）；
                          還開著的 session 不論多久都不清
   DISABLE_TOOL_COMMANDS  設為 true 時不執行 simctl／brew／npm／dart pub cache gc 等外部清理指令
                          （D 級的 iOS 模擬器與 runtime 整項略過）
@@ -129,7 +129,10 @@ while [ $# -gt 0 ]; do
 done
 
 is_positive_int "$KEEP_LOGS_DAYS" || { echo "KEEP_LOGS_DAYS 必須是正整數（最小 1）: ${KEEP_LOGS_DAYS}" >&2; exit 2; }
-is_positive_int "$CLAUDE_TMP_DAYS" || { echo "CLAUDE_TMP_DAYS 必須是正整數（最小 1）: ${CLAUDE_TMP_DAYS}" >&2; exit 2; }
+# 位數上限：天數太大時換算成分鐘會溢位成負數，剛動過的也會被當成閒置
+if ! is_positive_int "$CLAUDE_TMP_DAYS" || [ "${#CLAUDE_TMP_DAYS}" -gt 5 ]; then
+    echo "CLAUDE_TMP_DAYS 必須是 1 到 99999 的整數: ${CLAUDE_TMP_DAYS}" >&2; exit 2
+fi
 
 # ============================================================
 # 路徑正規化與 HOME 防呆（在建立 log 之前：HOME 不對就什麼都不做）
@@ -663,92 +666,183 @@ EOF
 # 還開著的 Claude Code session。結果放全域變數（呼叫端要同時拿到清單與原因）：
 #   CLAUDE_OPEN     前後都有空白的清單，含 session id 與 scratchpad 編號（s/<編號>）
 #   CLAUDE_UNKNOWN  非空＝有 session 對不到 scratchpad，內容是原因；此時 s/ 底下一律不能刪
+#   CLAUDE_BLIND    非空＝有登記檔讀不到或讀不懂，連開著哪些 session id 都不確定；此時什麼都不能刪
 # scratchpad 的目錄名是編號，不是 session id；對照只寫在該 session 的對話紀錄（scratchpadDirectory）。
 # claude -p（entrypoint 是 sdk-cli）沒有自己的 scratchpad，對不到是正常的。
+CLAUDE_PAD_RE='"scratchpadDirectory":"[^"]*/s/[0-9]*/scratchpad"'
 claude_open_sessions() {
     local cfg="${CLAUDE_CONFIG_DIR:-${HOME}/.claude}" f json pid sid pads
     CLAUDE_OPEN=" "
     CLAUDE_UNKNOWN=""
+    CLAUDE_BLIND=""
     if [ ! -d "${cfg}/sessions" ]; then
         CLAUDE_UNKNOWN="找不到 ${cfg}/sessions"
         return 0
     fi
+    if [ ! -r "${cfg}/sessions" ] || [ ! -x "${cfg}/sessions" ]; then
+        CLAUDE_BLIND="讀不到 ${cfg}/sessions"
+        CLAUDE_UNKNOWN="$CLAUDE_BLIND"
+        return 0
+    fi
     for f in "${cfg}"/sessions/*.json; do
         [ -f "$f" ] || continue
-        json=$(tr '\n' ' ' < "$f" 2>/dev/null)
+        json=$(tr '\n' ' ' 2>/dev/null < "$f")
         pid=$(printf '%s\n' "$json" | sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
         sid=$(printf '%s\n' "$json" | sed -n 's/.*"sessionId"[[:space:]]*:[[:space:]]*"\([0-9A-Za-z-][0-9A-Za-z-]*\)".*/\1/p')
         if [ -z "$pid" ] || [ -z "$sid" ]; then
-            CLAUDE_UNKNOWN="讀不懂 ${f}"
+            [ -e "$f" ] || continue   # 讀取途中 session 剛好結束，登記檔已移除
+            CLAUDE_BLIND="讀不懂 ${f}"
+            CLAUDE_UNKNOWN="$CLAUDE_BLIND"
             continue
         fi
         kill -0 "$pid" 2>/dev/null || continue
         CLAUDE_OPEN="${CLAUDE_OPEN}${sid} "
         pads=$(cat "${cfg}"/projects/*/"${sid}.jsonl" 2>/dev/null \
-            | grep -o '"scratchpadDirectory":"[^"]*/s/[0-9]*/scratchpad"' \
+            | grep -o "$CLAUDE_PAD_RE" \
             | sed 's|.*/s/\([0-9]*\)/scratchpad"$|\1|' | sort -u | tr '\n' ' ')
         if [ -n "$pads" ]; then
             CLAUDE_OPEN="${CLAUDE_OPEN}${pads}"
-        else
-            case "$json" in
-                *'"sdk-cli"'*) ;;
-                *) CLAUDE_UNKNOWN="session ${sid}（pid ${pid}）還開著，但查不到它的 scratchpad" ;;
-            esac
+        elif ! grep -q '"entrypoint"[[:space:]]*:[[:space:]]*"sdk-cli"' <<< "$json"; then
+            CLAUDE_UNKNOWN="session ${sid}（pid ${pid}）還開著，但查不到它的 scratchpad"
         fi
     done
 }
 
-# clean_claude_sessions <目錄> <天數> <描述>  刪第一層的項目，保留：名稱在 CLAUDE_OPEN 裡的、
-#   裡面任何東西在 N 天內改過的、有 process 開著裡面檔案或以它為 cwd 的（CLAUDE_USED）
+# 對話紀錄裡查得到所屬 session 的 scratchpad 編號，放進 CLAUDE_OWNED。查不到的不能當成「已結束」：
+#   用另一個 CLAUDE_CONFIG_DIR 開的 session 共用同一個暫存目錄，但登記檔與對話紀錄都在別處。
+claude_owned_pads() {
+    CLAUDE_OWNED=" $(find "${CLAUDE_CONFIG_DIR:-${HOME}/.claude}/projects/" -mindepth 2 -maxdepth 2 -name '*.jsonl' \
+        -exec grep -h -m1 -o "$CLAUDE_PAD_RE" {} + 2>/dev/null \
+        | sed 's|.*/s/\([0-9]*\)/scratchpad"$|\1|' | sort -u | tr '\n' ' ')"
+}
+
+# claude_refresh  重查開著的 session 與程式正在用的檔案（CLAUDE_USED）；lsof 沒有輸出時回 1
+claude_refresh() {
+    local all
+    claude_open_sessions
+    # lsof 有讀不到的項目時會回非 0 但仍印出其餘結果，所以看有沒有輸出，不看 exit code
+    all=$(/usr/sbin/lsof -nP -Fn -u "$(id -u)" 2>/dev/null)
+    [ -n "$all" ] || return 1
+    CLAUDE_USED=$(grep -F "$(basename "$CLAUDE_TMP_DIR")/" <<< "$all")
+    return 0
+}
+
+# claude_keep <實體路徑> <名稱> <分鐘數> <是不是 scratchpad>  要保留時把原因放進 KEEP，可以刪就是空的
+claude_keep() {
+    KEEP=""
+    case "$CLAUDE_OPEN" in *" $2 "*) KEEP=open; return 0 ;; esac
+    if [ "$4" = true ]; then
+        case "$CLAUDE_OWNED" in *" $2 "*) ;; *) KEEP=unowned; return 0 ;; esac
+    fi
+    if [ -n "$(find "$1" -mmin "-$3" -print -quit 2>/dev/null)" ]; then KEEP=recent; return 0; fi
+    case "${CLAUDE_USED}"$'\n' in
+        *"n$1/"*|*"n$1"$'\n'*) KEEP=used ;;
+    esac
+    return 0
+}
+
+# claude_blocked <是不是 scratchpad>  整項不能刪時印出原因
+claude_blocked() {
+    if [ "$1" = true ]; then printf '%s' "$CLAUDE_UNKNOWN"; else printf '%s' "$CLAUDE_BLIND"; fi
+}
+
+# claude_restore <改名後的路徑> <原路徑>  把沒刪掉的改回原名；原名已經又被建立時留在原地並提醒
+claude_restore() {
+    [ -e "$1" ] || return 0
+    if [ -e "$2" ] || [ -L "$2" ] || ! mv "$1" "$2" 2>/dev/null; then
+        log_warn "無法改回原名，內容留在 ${1}（原路徑 ${2}）"
+    fi
+}
+
+# clean_claude_sessions <目錄> <天數> <描述>  刪第一層的項目；保留哪些見 claude_keep。
+#   刪數十 GB 要好幾分鐘，期間使用者可能 resume 舊 session，所以每一份都先改名、重查、再刪：
+#   改名之前開的 session 重查時看得到（改回原名）；改名之後才開的，等同在刪除之後才開。
 clean_claude_sessions() {
-    local dir="$1" days="$2" desc="$3" d name mins real open=0 recent=0 used=0
+    local dir days="$2" desc="$3" d name mins hold why ispad=false open=0 unowned=0 recent=0 used=0
+    dir=$(cd "$1" 2>/dev/null && pwd -P) || return 0
+    [ "$(basename "$dir")" = s ] && ispad=true
     mins=$(days_to_min "$days")
-    real=$(cd "$dir" 2>/dev/null && pwd -P) || return 0
     while IFS= read -r d; do
         [ -n "$d" ] || continue
-        name=$(basename "$d")
-        case "$CLAUDE_OPEN" in *" ${name} "*) open=$((open + 1)); continue ;; esac
-        if [ -n "$(find "$d" -mmin "-${mins}" -print -quit 2>/dev/null)" ]; then
-            recent=$((recent + 1)); continue
+        name=$(basename "$d"); name="${name#.cleaning-}"   # 上次刪到一半留下的，照原名判斷
+        hold="${dir}/.cleaning-${name}"
+        claude_keep "$d" "$name" "$mins" "$ispad"
+        if [ -z "$KEEP" ] && [ "$DRY_RUN" != true ] && [ ! -L "$d" ]; then
+            if [ "$ispad" = true ]; then
+                # 先查一次，已經重新開啟的就不必動它；專案目錄可能有上百份，只在改名後查
+                claude_refresh || { log_warn "lsof 沒有輸出，其餘不刪：${desc}"; break; }
+                why=$(claude_blocked "$ispad")
+                [ -z "$why" ] || { log_warn "無法確認哪些還在用，其餘不刪：${desc}（${why}）"; break; }
+                claude_keep "$d" "$name" "$mins" "$ispad"
+            fi
+            if [ -z "$KEEP" ]; then
+                if [ "$d" != "$hold" ]; then
+                    if [ -e "$hold" ] || [ -L "$hold" ] || ! mv "$d" "$hold" 2>/dev/null; then
+                        log_error "✗ 無法改名，略過：${desc}/${name} — ${d}"
+                        continue
+                    fi
+                fi
+                if ! claude_refresh; then
+                    claude_restore "$hold" "${dir}/${name}"
+                    log_warn "lsof 沒有輸出，其餘不刪：${desc}"; break
+                fi
+                why=$(claude_blocked "$ispad")
+                if [ -n "$why" ]; then
+                    claude_restore "$hold" "${dir}/${name}"
+                    log_warn "無法確認哪些還在用，其餘不刪：${desc}（${why}）"; break
+                fi
+                claude_keep "$hold" "$name" "$mins" "$ispad"
+                [ -n "$KEEP" ] || clean purge "$hold" "${desc}/${name}"
+                claude_restore "$hold" "${dir}/${name}"
+            fi
+        elif [ -z "$KEEP" ]; then
+            clean purge "$d" "${desc}/${name}"
         fi
-        case "${CLAUDE_USED}"$'\n' in
-            *"n${real}/${name}/"*|*"n${real}/${name}"$'\n'*) used=$((used + 1)); continue ;;
+        case "$KEEP" in
+            open) open=$((open + 1)) ;;
+            unowned) unowned=$((unowned + 1)) ;;
+            recent) recent=$((recent + 1)) ;;
+            used) used=$((used + 1)) ;;
         esac
-        clean purge "$d" "${desc}/${name}"
     done <<EOF
 $(find "$dir" -mindepth 1 -maxdepth 1 2>/dev/null)
 EOF
     # 專案目錄可能有上百個，保留的份數只在 s/ 印
-    if [ "$(basename "$dir")" = s ]; then
-        log_info "${desc}：保留 $((open + recent + used)) 份（session 還開著 ${open}、${days} 天內動過 ${recent}、有程式在用 ${used}）"
+    if [ "$ispad" = true ]; then
+        log_info "${desc}：保留 $((open + unowned + recent + used)) 份（session 還開著 ${open}、${days} 天內動過 ${recent}、有程式在用 ${used}、查不到所屬 session ${unowned}）"
     fi
 }
 
 tier_a_claude_tmp() {
     # 兩種版面：s/<編號>/scratchpad（各 session 的工作副本，一天就能長到數十 GB）與
     # <專案>/<session id>（工具輸出，很小）。只刪第二層，不刪第一層目錄本身。
+    # 刪的是第二層，clean 擋不到「第一層是 HOME」的情況，所以在這裡就擋掉 HOME 與它的上層
+    if unsafe_path "$CLAUDE_TMP_DIR"; then
+        log_error "拒絕清除危險路徑：Claude Code 暫存 — '${CLAUDE_TMP_DIR}'"
+        return 0
+    fi
     if [ ! -d "$CLAUDE_TMP_DIR" ]; then
         log_skip "不存在，略過：Claude Code 暫存（${CLAUDE_TMP_DIR}）"
         return 0
     fi
-    local project name all
-    claude_open_sessions
-    # lsof 有讀不到的項目時會回非 0 但仍印出其餘結果，所以看有沒有輸出，不看 exit code
-    all=$(/usr/sbin/lsof -nP -Fn -u "$(id -u)" 2>/dev/null)
-    if [ -z "$all" ]; then
+    local project name why days desc
+    if ! claude_refresh; then
         log_warn "lsof 沒有輸出，無法確認有沒有程式在用，Claude Code 暫存整項略過"
         return 0
     fi
-    CLAUDE_USED=$(grep -F "$(basename "$CLAUDE_TMP_DIR")/" <<< "$all")
+    claude_owned_pads
     while IFS= read -r project; do
         [ -n "$project" ] || continue
         name=$(basename "$project")
-        if [ "$name" != s ]; then
-            clean_claude_sessions "$project" 7 "Claude Code 暫存 ${name}"
-        elif [ -n "$CLAUDE_UNKNOWN" ]; then
-            log_warn "無法確認哪些 scratchpad 還在用，整項略過：${project} — $(human "$(dir_kb "$project")")（${CLAUDE_UNKNOWN}）"
+        if [ "$name" = s ]; then
+            days="$CLAUDE_TMP_DAYS"; desc="Claude Code scratchpad"; why=$(claude_blocked true)
         else
-            clean_claude_sessions "$project" "$CLAUDE_TMP_DAYS" "Claude Code scratchpad"
+            days=7; desc="Claude Code 暫存 ${name}"; why=$(claude_blocked false)
+        fi
+        if [ -n "$why" ]; then
+            log_warn "無法確認哪些還在用，整項略過：${desc} — $(human "$(dir_kb "$project")") — ${project}（${why}）"
+        else
+            clean_claude_sessions "$project" "$days" "$desc"
         fi
     done <<EOF
 $(find "$CLAUDE_TMP_DIR" -mindepth 1 -maxdepth 1 -type d 2>/dev/null)
@@ -1159,28 +1253,77 @@ clean_robolectric_android_all() {
     [ "$found" = true ] || log_skip "沒有 android-all，略過：${desc}"
 }
 
+# avd_configs  印出每台 AVD 的 config.ini 路徑，一行一個；有任何地方讀不到就印出那個路徑並回 1。
+#   「讀不到」不能當成「沒有 AVD」：目錄可能搬到沒掛載的外接碟。環境變數與預設位置全部都找，
+#   官方的搜尋順序是 ANDROID_AVD_HOME、ANDROID_USER_HOME/avd、~/.android/avd，其餘是舊版工具認的。
+avd_configs() {
+    local v dir parent ini cfg list
+    for v in ANDROID_AVD_HOME ANDROID_USER_HOME ANDROID_EMULATOR_HOME ANDROID_SDK_HOME ANDROID_PREFS_ROOT; do
+        [ -z "${!v:-}" ] || [ -d "${!v}" ] || { printf '%s\n' "${!v}"; return 1; }
+    done
+    while IFS= read -r dir; do
+        [ -n "$dir" ] || continue
+        parent=$(dirname "$dir")
+        if [ ! -d "$dir" ]; then
+            # 確定沒有這個目錄才算沒有 AVD；斷掉的 symlink、上層讀不到都算讀不到
+            if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then
+                if [ -d "$parent" ]; then
+                    [ ! -x "$parent" ] || continue
+                elif [ ! -e "$parent" ] && [ ! -L "$parent" ]; then
+                    continue
+                fi
+            fi
+            printf '%s\n' "$dir"; return 1
+        fi
+        # -H：目錄本身是 symlink 時要跟進去。.avd 底下有快照等大檔，不往裡面找
+        list=$(find -H "$dir" -name '*.avd' -prune -print -o -name '*.ini' -print 2>/dev/null) \
+            || { printf '%s\n' "$dir"; return 1; }
+        while IFS= read -r ini; do
+            case "$ini" in
+                '') continue ;;
+                *.avd) printf '%s/config.ini\n' "$ini"; continue ;;
+            esac
+            # .ini 的 path= 可以把 AVD 指到別處
+            cfg=$(sed -n 's/^path[[:space:]]*=[[:space:]]*//p' "$ini" 2>/dev/null | tr -d '\r')
+            [ -n "$cfg" ] || { printf '%s\n' "$ini"; return 1; }
+            printf '%s/config.ini\n' "$cfg"
+        done <<EOF
+${list}
+EOF
+    done <<EOF
+${HOME}/.android/avd
+${ANDROID_AVD_HOME:-}
+${ANDROID_USER_HOME:+${ANDROID_USER_HOME}/avd}
+${ANDROID_EMULATOR_HOME:+${ANDROID_EMULATOR_HOME}/avd}
+${ANDROID_SDK_HOME:+${ANDROID_SDK_HOME}/avd}
+${ANDROID_SDK_HOME:+${ANDROID_SDK_HOME}/.android/avd}
+${ANDROID_PREFS_ROOT:+${ANDROID_PREFS_ROOT}/.android/avd}
+EOF
+}
+
 # Android system-images（每個 2–8 GB）：同一種（<tag>/<abi>）只保留版本最新的一個。
-#   有 AVD 在用的、名稱不是純數字版本的（37.2-beta3 等）一律保留；任何一個 AVD 讀不出用哪個映像就整項略過。
+#   有 AVD 在用的、名稱不是純數字版本的（37.2-beta3 等）、沒有 system.img 的（安裝不完整，也不參與比較）一律保留；
+#   任何一個 AVD 讀不出用哪個映像就整項略過。
 clean_old_system_images() {
-    local root="$1" avd="$2" desc="Android system-image" tab='	' cfg image inuse=" " list="" path rel ver group newest
+    local root="$1" desc="Android system-image" tab='	' cfgs cfg image inuse=" " list="" path rel ver group newest
     if [ -L "$root" ] || [ ! -d "$root" ]; then
         log_skip "不存在或是 symlink，略過：${desc}（${root}）"
         return 0
     fi
-    # .ini 的 path= 可以把 AVD 指到別處；gradle managed device 的 AVD 在下一層，所以不只看第一層
+    if ! cfgs=$(avd_configs); then
+        log_warn "讀不到 AVD 設定，不確定哪些映像還在用，${desc} 整項略過：$(tail -n 1 <<< "$cfgs")"
+        return 0
+    fi
     while IFS= read -r cfg; do
         [ -n "$cfg" ] || continue
-        image=$(sed -n 's/^image\.sysdir\.1[[:space:]]*=[[:space:]]*//p' "$cfg" 2>/dev/null)
+        image=$(sed -n 's/^image\.sysdir\.1[[:space:]]*=[[:space:]]*//p' "$cfg" 2>/dev/null | tr -d '\r')
         image="${image%/}"
         case "$image" in
             *system-images/*/*/*) inuse="${inuse}${image##*system-images/} " ;;
             *) log_warn "讀不出這個 AVD 用哪個映像，${desc} 整項略過：${cfg}"; return 0 ;;
         esac
     done <<EOF
-$({
-    find "$avd" -name '*.avd' -prune -exec printf '%s/config.ini\n' {} \;
-    find "$avd" -name '*.ini' -not -path '*.avd/*' -exec sed -n 's|^path[[:space:]]*=[[:space:]]*\(.*\)$|\1/config.ini|p' {} \;
-} 2>/dev/null | sort -u)
+$(sort -u <<< "$cfgs")
 EOF
 
     for path in "$root"/android-*/*/*; do
@@ -1189,6 +1332,10 @@ EOF
         ver="${rel%%/*}"; ver="${ver#android-}"; group="${rel#*/}"
         if ! [[ "$ver" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
             log_info "${desc}：不是正式版本號，保留 ${rel}"
+            continue
+        fi
+        if [ ! -f "${path}/system.img" ]; then
+            log_info "${desc}：沒有 system.img，安裝不完整，保留 ${rel}"
             continue
         fi
         list="${list}${group}${tab}${ver}
@@ -1225,7 +1372,7 @@ tier_b_kotlin_android() {
         || clean_robolectric_android_all "$rl"
 
     skip_if_busy "" "Android system-images 舊版本" android_studio emulator gradle_daemon \
-        || clean_old_system_images "${HOME}/Library/Android/sdk/system-images" "${HOME}/.android/avd"
+        || clean_old_system_images "${HOME}/Library/Android/sdk/system-images"
 }
 
 # 來自 Mole（tw93/mole lib/clean/dev.sh）的開發工具快取：全部是下載或建置快取，清了會重新下載或重建，

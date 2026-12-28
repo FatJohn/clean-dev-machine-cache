@@ -287,7 +287,7 @@ script 不涵蓋：volume 裡可能有資料，一定要先看過 `docker system
 | | Claude desktop `vm_bundles`（`rootfs.img` 8.93） | 11.24 | 手動 |
 | | Claude desktop Cache | 1.17 | 手動 |
 | Android | `~/Library/Android/sdk` 合計 | 35.41 | — |
-| | system-images（android-33 8.17、android-37.2-beta3 8.16、37.0 2.89、36.1 2.34；只有 33 與 37.2-beta3 有 AVD 在用） | 21.56 | 手動（D 級只報告） |
+| | system-images（android-33 8.17、android-37.2-beta3 8.16、37.0 2.89、36.1 2.34；只有 33 與 37.2-beta3 有 AVD 在用） | 21.56 | B（舊版本）；最新版與 AVD 在用的手動 |
 | | NDK（4 版） | 10.56 | 手動 |
 | | AVD（兩台，各有約 3.8 的 snapshot `ram.bin`） | 18.61 | D |
 | Xcode／iOS | iOS simulator runtime（AssetsV2） | 16.02 | D（僅無法使用／已過時的），其餘手動 |
