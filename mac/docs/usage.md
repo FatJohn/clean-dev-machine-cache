@@ -9,7 +9,8 @@ log 寫在 `~/logs/clean-dev-mac/`。
 
 `./clean-dev-mac.sh --large-dev` 只列不刪：列出至少 100 MiB 的目錄，標出能不能刪與依據，畫面印最大的 15 個。
 加 `--output FILE` 把全部結果另存成 TSV，可用 Numbers 或 Excel 逐列核對；檔案已存在就不執行，不會覆蓋。
-這個模式只能單獨執行，和 `--apply` 或其他清理選項並用時以 exit code 2 結束。讀不到或量不完整的目錄會印 WARN。
+這個模式只能單獨執行，和 `--apply` 或其他清理選項並用時以 exit code 2 結束。讀不到、量不完整或是 symlink 的目錄會印 WARN。
+判斷是掃描當下的狀態；要刪時用依據欄寫的指令，它刪之前會重查一次。
 
 | 判斷 | 意思 |
 |---|---|
