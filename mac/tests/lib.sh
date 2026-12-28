@@ -10,7 +10,7 @@
 #      例外：t10-tool-commands.sh 要測外部指令的呼叫參數，設 DISABLE_TOOL_COMMANDS=false，
 #      改用只含假工具目錄、系統工具 symlink 目錄與 /bin 的 PATH（不含 /usr/bin，因為 /usr/bin/xcrun
 #      是真的），開跑前先斷言每個工具都解析到假工具目錄。
-#   3. 帶 --apply 時，HOME、FLUTTER_ROOT、PUB_CACHE 與每個 --projects 值（相對路徑以 cwd 解析）
+#   3. 帶 --apply 時，HOME、FLUTTER_ROOT、PUB_CACHE、CLEAN_PROJECT_DIRS 與每個 --projects 值（相對路徑以 cwd 解析）
 #      必須在沙盒底下，否則中止（sb_guard、sb_guard_projects）。
 #      沙盒外的 HOME（空字串、/ 等拒絕執行的案例）只准用 dry-run 跑。
 #   4. 結束時 trap 清掉整個沙盒（包含測試用的背景 process）。
@@ -212,7 +212,8 @@ sb_guard_projects() {
     done
 }
 
-# run_script <HOME> [參數...]  選用環境：FR（FLUTTER_ROOT）、PC（PUB_CACHE）、KLD（KEEP_LOGS_DAYS）
+# run_script <HOME> [參數...]  選用環境：FR（FLUTTER_ROOT）、PC（PUB_CACHE）、KLD（KEEP_LOGS_DAYS）、
+#   CPD（CLEAN_PROJECT_DIRS）
 run_script() {
     local home="$1" a apply=false
     shift
@@ -222,6 +223,7 @@ run_script() {
         [ -z "${FR:-}" ] || sb_guard "$FR"
         [ -z "${PC:-}" ] || sb_guard "$PC"
         sb_guard_projects "$@"
+        [ -z "${CPD:-}" ] || sb_guard_projects --projects "$CPD"
     fi
     local envs=(HOME="$home" PATH="$SB/fakebin:/usr/bin:/bin"
         CODE_SIGN_CLONE_BASE="$SB/X" CLAUDE_TMP_DIR="$SB/claude tmp" LOG_DIR="$SB/logs"
@@ -229,5 +231,6 @@ run_script() {
     [ -n "${FR:-}" ] && envs+=(FLUTTER_ROOT="$FR")
     [ -n "${PC:-}" ] && envs+=(PUB_CACHE="$PC")
     [ -n "${KLD:-}" ] && envs+=(KEEP_LOGS_DAYS="$KLD")
+    [ -n "${CPD:-}" ] && envs+=(CLEAN_PROJECT_DIRS="$CPD")
     env -i "${envs[@]}" /bin/bash "$SCRIPT" "$@"
 }

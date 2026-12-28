@@ -61,6 +61,35 @@ a_gone "$P/old rel/build" "相對路徑 projects 底下的舊 build 刪除"
 a_exists "$P/fresh app/build" "新 build 保留"
 a_log "$OUTFILE" "掃描 projects（maxdepth 4" "log：掃描相對路徑"
 
+echo "[CLEAN_PROJECT_DIRS 與 --include-projects]"
+CA="$SB/cfg a"; CB="$SB/cfg b"; CC="$SB/cfg c"
+mkcfg() { local d; for d in "$CA" "$CB" "$CC"; do mkdir -p "$d/app/node_modules/d"; touch "$d/app/package.json"; old "$d/app/node_modules"; done; }
+mkcfg; OUTFILE="$SB/r.txt"
+CPD="$CA:$CB" run_script "$H" --apply > "$OUTFILE" 2>&1
+a_eq "$?" 0 "只設變數：exit 0"
+a_exists "$CA/app/node_modules" "只設變數、沒加旗標：不掃"
+a_log "$OUTFILE" "C 級：未指定 --projects 或 --include-projects，略過" "log：C 級略過"
+CPD="$CA:$CB" run_script "$H" --include-projects > "$OUTFILE" 2>&1
+a_exists "$CA/app/node_modules" "dry-run：保留"
+CPD="$CA:$CB" run_script "$H" --apply --include-projects > "$OUTFILE" 2>&1
+a_eq "$?" 0 "--include-projects exit 0"
+a_gone "$CA/app/node_modules" "變數裡第一個目錄刪除"
+a_gone "$CB/app/node_modules" "變數裡第二個目錄刪除"
+mkcfg
+CPD="$CA" run_script "$H" --apply --include-projects --projects "$CC" > "$OUTFILE" 2>&1
+a_gone "$CC/app/node_modules" "同時有 --projects：掃指定的"
+a_exists "$CA/app/node_modules" "同時有 --projects：不掃變數裡的"
+CPD="$CA" run_script "$H" --apply --include-projects --projects '' > "$OUTFILE" 2>&1
+a_exists "$CA/app/node_modules" "--projects 是空值：不退回去掃變數裡的"
+CPD=":" run_script "$H" --apply --include-projects > "$OUTFILE" 2>&1
+a_eq "$?" 2 "變數只有冒號 → exit 2"
+run_script "$H" --apply --include-projects > "$OUTFILE" 2>&1
+a_eq "$?" 2 "沒設變數 → exit 2"
+a_nolog "$OUTFILE" "模式：" "沒設變數：在開始清理前就結束"
+CPD="$H" run_script "$H" --include-projects > "$OUTFILE" 2>&1
+a_eq "$?" 1 "變數指到 HOME → exit 1"
+a_log "$OUTFILE" "拒絕掃描 ${H}：" "log：變數一樣拒絕 HOME"
+
 echo "[不存在的目錄、字面上的 ~]"
 OUTFILE="$SB/r.txt"
 ( cd "$SB" && run_script "$H" --apply --projects "$SB/nope" --projects '~' > "$OUTFILE" 2>&1 )
@@ -78,6 +107,8 @@ a_eq "$?" 99 "冒號分隔的其中一段在沙盒外 → 中止"
 ( cd / && run_script "$H" --apply --projects "$NX" > "$SB/g.txt" 2>&1 )
 a_eq "$?" 99 "相對路徑以 cwd 解析後在沙盒外 → 中止"
 a_log "$SB/g.txt" "ABORT: 路徑不在沙盒底下：'/${NX}'" "中止訊息指出以 cwd 解析後的路徑"
+( CPD="/$NX" run_script "$H" --apply --include-projects > "$SB/g.txt" 2>&1 )
+a_eq "$?" 99 "CLEAN_PROJECT_DIRS 在沙盒外 → 中止"
 a_eq "$([ -d "$SB" ] && echo yes)" yes "中止只結束子 shell，沙盒還在"
 
 echo "[glob 不展開]"
