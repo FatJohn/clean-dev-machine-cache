@@ -22,7 +22,7 @@
 - `unsafe_path`（內部用 `is_home_or_above`）拒絕空字串、`/`、HOME 與 HOME 的上層，比對前先正規化並解析 symlink。
 - `FLUTTER_ROOT` 要通過 `is_flutter_sdk`、`PUB_CACHE` 要通過 `is_pub_cache` 才清；明確設定的值驗不過就整項略過，
   不改找別的路徑。
-- `--projects`（`scan_project_dir`）拒絕 `/`、HOME、HOME 的上層與 `~/Library` 底下，掃描時 prune 所有隱藏目錄。
+- `--projects` 與 `CLEAN_PROJECT_DIRS`（都經 `scan_project_dir`）拒絕 `/`、HOME、HOME 的上層與 `~/Library` 底下，掃描時 prune 所有隱藏目錄。
 - 要清的路徑本身是 symlink 就略過，不跟進去、也不刪 symlink 本身（`clean`／`clean_older` 的 `-L` 檢查）。
 - 中間層 symlink 也略過：`clean`／`clean_older` 經 `symlink_parent` 從起點往下逐層查 `-L`，起點本身不查。
   起點預設是 HOME（HOME 可以是 symlink）；通過結構驗證的根目錄由呼叫端傳入當起點：pub cache（`is_pub_cache`，
@@ -39,7 +39,17 @@
 - Codex 版本名稱由 `codex_kind` 去掉平台後綴後整串比對，認不出來的判成 unknown 一律保留。
   `tier_a_codex_releases` 永遠保留 current 指向的版本與最新版（`codex_newest`；有穩定版時是最新穩定版），
   解析不到 current 就整項略過。
-- `DISABLE_TOOL_COMMANDS=true` 時任何外部指令都不執行，連 `pnpm store path`、`go env` 這類查詢型呼叫也由
+- Claude Code scratchpad（`s/<編號>`）只在確定所屬 session 已結束時才刪。目錄名是編號、不是 session id，
+  對照只在對話紀錄的 `scratchpadDirectory`；有任何一個開著的 session 對不到就整項略過，不退回只看 mtime。
+  沒有任何對話紀錄提到的編號也保留：可能屬於用另一個 `CLAUDE_CONFIG_DIR` 開的 session。
+  `claude -p`（`entrypoint` 是 `sdk-cli`）沒有自己的 scratchpad，對不到是正常的（2026-12-28 實查近 3 天：互動 162 個全有、`-p` 119 個全無）。
+- Claude Code 暫存逐份刪除前先改名成 `.cleaning-<原名>`、重查、再經 `clean` 刪，不能只在開頭判斷一次；
+  登記檔要最後才讀，後面緊接著刪，量大小、`lsof`、掃整棵樹都排在它前面：
+  刪數十 GB 要好幾分鐘，使用者會在途中 resume 舊 session，而 resume 沿用同一個編號、不更新目錄 mtime。
+- 判斷「有沒有人在用」時，讀不到不等於沒有：`sessions` 目錄、登記檔、AVD 目錄或 `.ini` 讀不到就整項略過。
+- Android system-images 只刪「同一種裡不是最新、也沒有 AVD 在用」的；有 AVD 讀不出映像就整項略過。
+  沒有 `system.img` 的映像不參與「最新」的比較，也不刪。
+- `DISABLE_TOOL_COMMANDS=true` 時任何外部清理指令都不執行（`pgrep`、`lsof`、`du` 這類唯讀的系統工具照跑），連 `pnpm store path`、`go env` 這類查詢型呼叫也由
   `tools_disabled` 擋掉；`detect_flutter_root` 此時只認明確設定的 `FLUTTER_ROOT`。
   需要工具回傳路徑的項目，判斷要放在取路徑之前。
 
