@@ -92,14 +92,18 @@ dry-run 的總量是估計值：B 級用官方指令清的項目以目前目錄�
     剛開、還沒送過訊息的 session 就會這樣，送一則訊息或關掉它再跑。
   - 查不到所屬 session 的 scratchpad 一律保留，並印出份數：可能是用另一個 `CLAUDE_CONFIG_DIR` 開的 session，
     也可能是對話紀錄已過保留天數被 Claude Code 清掉。確定不要的手動刪。
-  - 每一份刪除前會先改名成 `s/.cleaning-<編號>` 再重查一次；途中 session 又開了、或變得無法確認，就改回原名保留。
-    重查完、正在刪的那一份若這時才 resume，內容救不回來，等同刪完才 resume；跑 `--apply` 時別 resume 閒置超過期限的 session。
+  - 每一份刪除前會先改名成 `s/.cleaning-<編號>` 再重查一次；途中 session 又開了、或變得無法確認，就改回原名保留；
+    原名已被重新建立時不覆蓋，舊內容留在 `.cleaning-<編號>` 並印出位置。
+    最後一次重查之後才 resume 的那一份擋不住，內容會不見：跑 `--apply` 時別 resume 閒置超過期限的 session。
+  - 只看得到一個設定目錄登記的 session。同時用多個 `CLAUDE_CONFIG_DIR`、又把它們的 `projects` 連到同一處時，
+    另一個設定目錄開著的 session 會被當成已結束：先關掉它們再跑。
     中斷留下的 `.cleaning-*` 下次執行時照同樣的規則處理。
   - 「閒置」看目錄裡所有檔案的 mtime，任何一個在期限內改過就保留；對裡面的 clone 跑 `git status` 也會更新 `.git/index`。
   - 交接筆記若引用已結束 session 的 scratchpad，超過天數一樣會刪：要留的檔案先搬出來。
   - dry-run 與 `--apply` 都會印出 scratchpad 保留幾份、各因為什麼。
 - **Claude Code 其他暫存**的第一層是專案目錄、第二層才是各 session，script 不直接刪整個專案目錄。
   還開著的 session 同樣看登記檔：登記檔讀不到或讀不懂時整項略過；沒有 `sessions` 目錄時沒有登記可看，只依 7 天與有沒有程式在用判斷。
+  這裡不檢查所屬：用另一個 `CLAUDE_CONFIG_DIR` 開著、閒置超過 7 天的 session，工具輸出會被刪。
 - `CLAUDE_TMP_DIR` 是 `~` 或 `~` 的上層時，兩種暫存都拒絕清理並以錯誤結束。
 - **只報告的三項**清了會掉資料或要改設定，所以只印大小：AVD 要縮小用 Android Studio Device Manager 的
   「Wipe Data」（模擬器內資料會消失），整個不要了用 D 級（`--include-simulators`）全部清空；Claude Code 對話紀錄由 `~/.claude/settings.json` 的 `cleanupPeriodDays`

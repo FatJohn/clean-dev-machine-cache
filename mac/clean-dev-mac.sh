@@ -279,12 +279,13 @@ days_to_min() {
     echo $(( $1 * 1440 ))
 }
 
-# clean <purge|empty> <path> <描述> [起點]
+# clean <purge|empty> <path> <描述> [起點] [大小KB]
 #   purge — 連目錄本身一起刪
 #   empty — 保留目錄本身，只清內容
 #   起點：中間層 symlink 檢查的起點（見 symlink_parent），預設 HOME
+#   大小：呼叫端已經量過就傳入，這裡不再量（大目錄要量十幾秒，會拉開「確認沒人用」與刪除的間隔）
 clean() {
-    local mode="$1" path="$2" desc="$3" base="${4:-}"
+    local mode="$1" path="$2" desc="$3" base="${4:-}" kb="${5:-}"
 
     if unsafe_path "$path"; then
         log_error "拒絕清除危險路徑：${desc} — '${path}'"
@@ -307,7 +308,7 @@ clean() {
         return 0
     fi
 
-    local kb; kb=$(dir_kb "$path")
+    [ -n "$kb" ] || kb=$(dir_kb "$path")
 
     if [ "$DRY_RUN" = true ]; then
         log_info "[DRY-RUN] 會清除 ${desc} — $(human "$kb") — ${path}"
@@ -756,9 +757,9 @@ claude_restore() {
 
 # clean_claude_sessions <目錄> <天數> <描述>  刪第一層的項目；保留哪些見 claude_keep。
 #   刪數十 GB 要好幾分鐘，期間使用者可能 resume 舊 session，所以每一份都先改名、重查、再刪：
-#   改名之前開的 session 重查時看得到（改回原名）；改名之後才開的，等同在刪除之後才開。
+#   重查時已登記為開著的就改回原名。重查之後只剩 rm，那時才登記的救不回來。
 clean_claude_sessions() {
-    local dir days="$2" desc="$3" d name mins hold why ispad=false open=0 unowned=0 recent=0 used=0
+    local dir days="$2" desc="$3" d name mins hold why kb ispad=false open=0 unowned=0 recent=0 used=0
     dir=$(cd "$1" 2>/dev/null && pwd -P) || return 0
     [ "$(basename "$dir")" = s ] && ispad=true
     mins=$(days_to_min "$days")
@@ -777,11 +778,16 @@ clean_claude_sessions() {
             fi
             if [ -z "$KEEP" ]; then
                 if [ "$d" != "$hold" ]; then
-                    if [ -e "$hold" ] || [ -L "$hold" ] || ! mv "$d" "$hold" 2>/dev/null; then
+                    if [ -e "$hold" ] || [ -L "$hold" ]; then
+                        log_skip "上次中斷留下的 ${hold} 還在，這份下次再清：${desc}/${name}"
+                        continue
+                    fi
+                    if ! mv "$d" "$hold" 2>/dev/null; then
                         log_error "✗ 無法改名，略過：${desc}/${name} — ${d}"
                         continue
                     fi
                 fi
+                kb=$(dir_kb "$hold")
                 if ! claude_refresh; then
                     claude_restore "$hold" "${dir}/${name}"
                     log_warn "lsof 沒有輸出，其餘不刪：${desc}"; break
@@ -792,11 +798,13 @@ clean_claude_sessions() {
                     log_warn "無法確認哪些還在用，其餘不刪：${desc}（${why}）"; break
                 fi
                 claude_keep "$hold" "$name" "$mins" "$ispad"
-                [ -n "$KEEP" ] || clean purge "$hold" "${desc}/${name}"
+                [ -n "$KEEP" ] || clean purge "$hold" "${desc}/${name}" "" "$kb"
                 claude_restore "$hold" "${dir}/${name}"
             fi
         elif [ -z "$KEEP" ]; then
             clean purge "$d" "${desc}/${name}"
+        elif [ "$d" = "$hold" ] && [ "$DRY_RUN" != true ]; then
+            claude_restore "$d" "${dir}/${name}"   # 上次中斷留下的，現在要保留，還給它原名
         fi
         case "$KEEP" in
             open) open=$((open + 1)) ;;

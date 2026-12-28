@@ -91,6 +91,34 @@ a_exists "$CT/s/222/scratchpad/deep/f" "檢查之後才 resume 的 session：改
 a_gone "$CT/s/.cleaning-222" "沒有留下改名後的目錄"
 a_gone "$CT/s/333" "同一輪其他已結束的照刪（別的對話只是提到它也不算開著）"
 rm "$H/.claude/sessions/5.json"
+echo "[量大小時 session 重新開啟]"
+pad 334 25H; own 334
+# shellcheck disable=SC2016  # $* 與 $@ 是寫進假 du 的內容
+printf '#!/bin/bash\necho "$*" >> "'"$SB/du.log"'"\ncase "$*" in */s/.cleaning-222) printf "{\\"pid\\": %s, \\"sessionId\\": \\"bbbb-2\\", \\"entrypoint\\": \\"cli\\"}" > "%s" ;; esac\nexec /usr/bin/du "$@"\n' "$LIVE" "$H/.claude/sessions/5.json" > "$SB/fakebin/du"
+chmod +x "$SB/fakebin/du"
+run_script "$H" --apply > "$OUTFILE" 2>&1
+a_exists "$H/.claude/sessions/5.json" "前提：狀態改變有發生"
+a_exists "$CT/s/222/scratchpad/deep/f" "量大小時才 resume 的 session：改回原名保留"
+a_gone "$CT/s/334" "同一輪已結束的照刪"
+a_count "$SB/du.log" "/s/.cleaning-334" 1 "大小只在重查之前量一次，重查後直接刪"
+rm "$H/.claude/sessions/5.json" "$SB/fakebin/du"
+echo "[改回原名時原名已被重新建立]"
+# shellcheck disable=SC2016  # $1 與 $@ 由假 mv 執行時展開
+printf 'printf "{\\"pid\\": %s, \\"sessionId\\": \\"bbbb-2\\", \\"entrypoint\\": \\"cli\\"}" > "%s"; /bin/mv "$@"; mkdir -p "$1"; touch "$1/new"; exit 0\n' "$LIVE" "$H/.claude/sessions/5.json" > "$SB/on-mv"
+run_script "$H" --apply > "$OUTFILE" 2>&1
+rm "$H/.claude/sessions/5.json" "$SB/on-mv"
+a_exists "$CT/s/.cleaning-222/scratchpad/deep/f" "舊內容留在改名後的位置"
+a_exists "$CT/s/222/new" "新建立的內容沒被蓋掉"
+a_gone "$CT/s/222/.cleaning-222" "沒有搬進新目錄裡"
+a_log "$OUTFILE" "無法改回原名" "log：提醒內容在哪裡"
+rm -rf "${CT:?}/s/222"; /bin/mv "$CT/s/.cleaning-222" "$CT/s/222"
+echo "[改名失敗]"
+printf '#!/bin/bash\nexit 1\n' > "$SB/fakebin/mv.fail"; chmod +x "$SB/fakebin/mv.fail"
+/bin/mv "$SB/fakebin/mv" "$SB/mv.keep"; /bin/mv "$SB/fakebin/mv.fail" "$SB/fakebin/mv"
+run_script "$H" --apply > "$OUTFILE" 2>&1
+a_eq "$?" 1 "改名失敗：exit 1"
+a_exists "$CT/s/222/scratchpad/deep/f" "改名失敗：不刪"
+/bin/mv "$SB/mv.keep" "$SB/fakebin/mv"
 echo "[刪除途中登記檔變成讀不懂]"
 printf 'printf broken > "%s"\n' "$H/.claude/sessions/5.json" > "$SB/on-mv"
 run_script "$H" --apply > "$OUTFILE" 2>&1
@@ -100,7 +128,12 @@ a_log "$OUTFILE" "其餘不刪" "log：說明停在這裡"
 rm "$H/.claude/sessions/5.json" "$SB/fakebin/mv"
 
 echo "[apply]"
-mkdir -p "$CT/s/.cleaning-111" "$CT/s/.cleaning-333"; ago 30d "$CT/s/.cleaning-111" "$CT/s/.cleaning-333"
+mv "$CT/s/111" "$CT/s/.cleaning-111"; mkdir -p "$CT/s/.cleaning-333" "$CT/s/.cleaning-222"; ago 30d "$CT/s/.cleaning-333" "$CT/s/.cleaning-222"
+touch "$CT/s/.cleaning-222/f"            # 上次留下的那份還不能刪，原名那份不能搬進去
+run_script "$H" --apply > "$OUTFILE" 2>&1
+a_exists "$CT/s/222/scratchpad/deep/f" "同名的上次留下一份：這輪先不動"
+a_gone "$CT/s/.cleaning-222/222" "沒有搬進上次留下的那份裡"
+rm -rf "${CT:?}/s/.cleaning-222"
 OUTFILE="$SB/apply.txt"
 run_script "$H" --apply > "$OUTFILE" 2>&1
 a_eq "$?" 0 "apply exit 0"
@@ -108,7 +141,7 @@ a_exists "$CT/s/111/scratchpad/deep/f" "還開著的 session：30 天沒動也�
 a_gone "$CT/s/222" "行程已不在的 session：25 小時沒動刪除"
 a_exists "$CT/s/999" "查不到所屬 session：30 天沒動也保留"
 a_gone "$CT/s/.cleaning-333" "上次中斷留下的：已結束的刪除"
-a_exists "$CT/s/.cleaning-111" "上次中斷留下的：session 又開著就保留"
+a_gone "$CT/s/.cleaning-111" "上次中斷留下的：session 又開著就改回原名"
 a_exists "$CT/s/444" "23 小時前動過：保留"
 a_exists "$CT/s/555" "深層檔案剛改過：保留"
 a_exists "$CT/s/666" "有程式的 cwd 在裡面：保留"
