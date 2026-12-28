@@ -45,8 +45,8 @@ CLEAN_PROJECT_DIRS="${CLEAN_PROJECT_DIRS:-}"
 DISABLE_TOOL_COMMANDS="${DISABLE_TOOL_COMMANDS:-false}"
 
 LARGE_DEV=false
+OUTPUT_FILE=""
 STALE_SET=false
-REVIEW_XCODE=false
 DRY_RUN=true
 INCLUDE_CACHES=false
 INCLUDE_SIMULATORS=false
@@ -64,9 +64,10 @@ usage() {
 
 預設只報告會清什麼、可釋放多少（dry-run），不刪任何東西。
 
-  --large-dev          單獨列出 Claude、Gradle、Android SDK 大型目錄前 15 名（至少 100 MiB），不可搭配 --apply
-  --review-xcode       單獨列出 iOS DeviceSupport 與 Instruments 暫存錄製，不限天數
-                       預設只預覽，加 --apply 後逐筆輸入完整名稱才永久刪除，Enter 保留
+  --large-dev          單獨執行，只列不刪：Claude、Gradle、Android SDK 裡至少 100 MiB 的目錄，
+                       每一個標出能不能刪與依據，畫面印最大的 15 個；有設 CLEAN_PROJECT_DIRS 時，
+                       會找裡面的專案有沒有用到各版 Gradle 與 NDK
+  --output FILE        搭配 --large-dev，把全部結果另存成 TSV（可用 Numbers／Excel 開）；檔案已存在就不執行
   --apply              真的刪除
   --include-caches     加跑 B 級：套件管理器、瀏覽器與 IDE 快取、舊版工具鏈、
                        沒有 AVD 在用的舊版 Android system-images
@@ -93,7 +94,7 @@ usage() {
   CLEAN_PROJECT_DIRS     放專案的目錄，冒號分隔多個（沒有預設值）；只有加
                          --include-projects 才會掃，單獨設定不會多清東西
   DISABLE_TOOL_COMMANDS  設為 true 時不執行 simctl／brew／npm／dart pub cache gc 等外部清理指令
-                         （D 級的 iOS 模擬器與 runtime 整項略過，Instruments 僅接受假 HOME/C）
+                         （D 級的 iOS 模擬器與 runtime 整項略過）
                          （pub cache 改用路徑清理），且找 Flutter SDK 時只認 FLUTTER_ROOT
                          （不看 PATH 與預設安裝位置）
   FLUTTER_ROOT           Flutter SDK 根目錄；B 級會清它的 bin/cache。沒設時從 PATH 上的
@@ -102,7 +103,6 @@ usage() {
   PUB_CACHE              pub cache 位置（預設 ~/.pub-cache）；要有 hosted 或
                          global_packages、且不是 / 、~ 或 ~ 的上層目錄才會清
 
---review-xcode 使用 getconf DARWIN_USER_CACHE_DIR，假 HOME 測試必須另以假 getconf 指向沙盒。
 用假的 HOME 做沙盒測試時，CODE_SIGN_CLONE_BASE 與 CLAUDE_TMP_DIR 不走 HOME，
 一定要一起覆寫，並設 DISABLE_TOOL_COMMANDS=true，否則會動到真實機器。
 FLUTTER_ROOT、PUB_CACHE、CLEAN_PROJECT_DIRS 也不走 HOME：沙盒測試時要 unset 或指到沙盒裡。
@@ -127,8 +127,10 @@ add_project_dirs() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --large-dev) LARGE_DEV=true ;;
-        --review-xcode) REVIEW_XCODE=true ;;
+        --large-dev)      LARGE_DEV=true ;;
+        --output)
+            [ -n "${2:-}" ] || { echo "--output 需要一個檔案路徑" >&2; usage; exit 2; }
+            OUTPUT_FILE="$2"; shift ;;
         --apply)          DRY_RUN=false ;;
         --include-caches) INCLUDE_CACHES=true ;;
         --include-simulators) INCLUDE_SIMULATORS=true ;;
@@ -146,19 +148,18 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+if [ "$LARGE_DEV" = true ]; then
+    case "${DRY_RUN}${INCLUDE_CACHES}${INCLUDE_SIMULATORS}${INCLUDE_PROJECTS}${PROJECTS_GIVEN}${STALE_SET}" in
+        truefalsefalsefalsefalsefalse) ;;
+        *) echo "--large-dev 只能單獨執行（可加 --output）" >&2; exit 2 ;;
+    esac
+elif [ -n "$OUTPUT_FILE" ]; then
+    echo "--output 只能搭配 --large-dev" >&2; exit 2
+fi
 if [ "$INCLUDE_PROJECTS" = true ] && [ "$PROJECTS_GIVEN" = false ]; then
     PROJECT_DIRS="$CLEAN_PROJECT_DIRS"
     [ -n "${PROJECT_DIRS//:/}" ] || { echo "--include-projects 需要先設定環境變數 CLEAN_PROJECT_DIRS（或改用 --projects DIR）" >&2; exit 2; }
 fi
-if [ "$LARGE_DEV" = true ] && { [ "$REVIEW_XCODE" = true ] || [ "$DRY_RUN" = false ]; }; then
-    echo "--large-dev 僅供單獨預覽" >&2
-    exit 2
-fi
-if { [ "$REVIEW_XCODE" = true ] || [ "$LARGE_DEV" = true ]; } && { [ "$INCLUDE_CACHES" = true ] || [ "$INCLUDE_SIMULATORS" = true ] || [ -n "$PROJECT_DIRS" ] || [ "${STALE_SET:-false}" = true ]; }; then
-    echo "獨立報告模式不能搭配一般清理選項" >&2
-    exit 2
-fi
-
 is_positive_int "$KEEP_LOGS_DAYS" || { echo "KEEP_LOGS_DAYS 必須是正整數（最小 1）: ${KEEP_LOGS_DAYS}" >&2; exit 2; }
 # 位數上限：天數太大時換算成分鐘會溢位成負數，剛動過的也會被當成閒置
 if ! is_positive_int "$CLAUDE_TMP_DAYS" || [ "${#CLAUDE_TMP_DAYS}" -gt 5 ]; then
@@ -425,7 +426,6 @@ clean_older() {
 # owner_running <key>  在跑回 0
 owner_running() {
     case "$1" in
-        review_tools)   pgrep -x 'Xcode|xcodebuild|Instruments|xctrace' >/dev/null 2>&1 ;;
         xcode)          pgrep -x Xcode >/dev/null 2>&1 ;;
         simulator)      pgrep -x Simulator >/dev/null 2>&1 ;;
         booted_sim)     pgrep -x launchd_sim >/dev/null 2>&1 ;;
@@ -447,7 +447,6 @@ owner_running() {
 
 owner_label() {
     case "$1" in
-        review_tools)   echo "Xcode／xcodebuild／Instruments／xctrace" ;;
         xcode)          echo "Xcode" ;;
         simulator)      echo "Simulator" ;;
         booted_sim)     echo "開機中的模擬器（launchd_sim）" ;;
@@ -1667,112 +1666,146 @@ run_tier_c() {
     done
 }
 
-# 只列固定位置的直接子目錄，不進入專案搜尋、不跟隨 symlink。
-large_children() {
-    local root="$1" label="$2" path kb
-    [ -d "$root" ] && [ ! -L "$root" ] && [ -z "$(symlink_parent "$root")" ] || return 0
-    for path in "$root"/*; do
+# large_rows <根目錄> <種類> <目錄...>  把至少 100 MiB 的目錄加進 LARGE_ROWS：
+#   KB<TAB>判斷<TAB>種類<TAB>依據<TAB>路徑。量不到、讀不到的要說出來，不能看起來像沒有大目錄。
+large_rows() {
+    local root="$1" kind="$2" path out kb part tab='	'
+    shift 2
+    [ -e "$root" ] || [ -L "$root" ] || return 0
+    if [ -L "$root" ] || [ -n "$(symlink_parent "$root")" ]; then
+        log_warn "${kind}：路徑是 symlink 或經過 symlink，沒有檢查：${root}"; return 0
+    fi
+    if [ ! -r "$root" ] || [ ! -x "$root" ]; then
+        log_warn "${kind}：讀不到，沒有檢查：${root}"; return 0
+    fi
+    for path in "$@"; do
         [ -d "$path" ] && [ ! -L "$path" ] || continue
-        [[ ${path##*/} =~ ^[A-Za-z0-9._+-]+$ ]] || continue
-        kb=$(dir_kb "$path")
-        if [ "$kb" -ge 102400 ]; then
-            printf '%s\t%s — %s\n' "$kb" "$label" "$path"
+        if ! [[ "${path##*/}" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+            log_warn "${kind}：名稱含特殊字元，沒有列入：$(printf '%q' "$path")"; continue
         fi
+        part=""
+        out=$(du -sk "$path" 2>/dev/null) || part="；有讀不到的內容，實際更大"
+        [ -d "$path" ] || continue
+        kb="${out%%[!0-9]*}"; kb="${kb:-0}"
+        if [ "$kb" -lt 102400 ]; then
+            [ -z "$part" ] || log_warn "${kind}：無法完整量測，沒有列入：${path}"
+            continue
+        fi
+        large_verdict "$kind" "$path"
+        LARGE_ROWS="${LARGE_ROWS}${kb}${tab}${VERDICT}${tab}${kind}${tab}${WHY}${part}${tab}${path}
+"
+    done
+}
+
+# large_verdict <種類> <路徑>  把判斷放進 VERDICT、依據放進 WHY。不確定的一律是「自行確認」，不寫成可刪
+large_verdict() {
+    local name="${2##*/}" rel ref
+    VERDICT="自行確認"
+    case "$1" in
+        "Claude scratchpad")
+            WHY="$LARGE_CLAUDE_WHY"
+            [ -z "$WHY" ] || return 0
+            claude_keep "$2" "${name#.cleaning-}" "$(days_to_min "$CLAUDE_TMP_DAYS")" true
+            case "$KEEP" in
+                open) VERDICT="保留"; WHY="session 還開著" ;;
+                recent) VERDICT="保留"; WHY="${CLAUDE_TMP_DAYS} 天內動過" ;;
+                used) VERDICT="保留"; WHY="有程式在用" ;;
+                unowned) WHY="查不到所屬 session，--apply 不會刪" ;;
+                *) VERDICT="可刪"; WHY="session 已結束且閒置超過 ${CLAUDE_TMP_DAYS} 天；--apply 會刪" ;;
+            esac ;;
+        "Gradle 快取")
+            VERDICT="可刪"; WHY="會重新下載或重建；--include-caches --apply 會連同整個 caches 一起刪" ;;
+        "Android 系統映像")
+            rel="${2#"${HOME}/Library/Android/sdk/system-images/"}"
+            case "$LARGE_IMAGES" in
+                *"舊版本 ${rel} — "*) VERDICT="可刪"; WHY="不是最新版，也沒有 AVD 在用；--include-caches --apply 會刪" ;;
+                *"有 AVD 在用，保留 ${rel}"$'\n'*) VERDICT="保留"; WHY="有 AVD 在用" ;;
+                *"保留最新版 ${rel}"$'\n'*) VERDICT="保留"; WHY="同一種映像的最新版" ;;
+                *) WHY="預發行版、安裝不完整，或讀不出 AVD 用哪個映像" ;;
+            esac ;;
+        *)
+            ref=$(awk -v n=":${name}" 'substr($0, length($0) - length(n) + 1) == n {print substr($0, 1, length($0) - length(n)); exit}' <<< "$LARGE_REFS")
+            if [ -n "$ref" ]; then
+                VERDICT="保留"; WHY="專案有用到：${ref}"
+            elif [ -n "$LARGE_REFS_WHY" ]; then
+                WHY="$LARGE_REFS_WHY"
+            else
+                WHY="CLEAN_PROJECT_DIRS 的專案設定檔沒寫到這版，但可能是工具的預設版本；刪掉後用到時要重新下載"
+            fi ;;
+    esac
+}
+
+# 專案設定檔裡寫到的 Gradle 發行版與 NDK 版本，放進 LARGE_REFS（檔案:版本）
+large_refs() {
+    local dirs=() d found
+    LARGE_REFS=""; LARGE_REFS_WHY=""
+    if [ -z "${CLEAN_PROJECT_DIRS//:/}" ]; then
+        LARGE_REFS_WHY="沒有設 CLEAN_PROJECT_DIRS，不知道哪些專案在用"
+        return 0
+    fi
+    IFS=':' read -r -a dirs <<< "$CLEAN_PROJECT_DIRS"
+    for d in ${dirs[@]+"${dirs[@]}"}; do
+        [ -n "$d" ] || continue
+        if [ ! -d "$d" ] || is_home_or_above "$d"; then
+            LARGE_REFS_WHY="CLEAN_PROJECT_DIRS 有不能掃的目錄，專案沒有查完"
+            log_warn "不存在，或是家目錄與它的上層，沒有查專案：${d}"
+            continue
+        fi
+        found=$(find -H "$d" -mindepth 1 \( -name '.*' -o -name node_modules -o -name build \) -prune -o -type f \
+            \( -name gradle-wrapper.properties -o -name gradle.properties -o -name 'build.gradle*' -o -name '*.versions.toml' \) \
+            -exec grep -HoE 'gradle-[0-9][0-9A-Za-z.-]*-(all|bin)|[0-9]+\.[0-9]+\.[0-9]{6,}' {} + 2>/dev/null)
+        LARGE_REFS="${LARGE_REFS}${found}
+"
     done
 }
 
 report_large_dev() {
-    local kb item
-    log_info "[只報告] 開發目錄占用前 15 名（至少 100 MiB）。占用量不等於可回收空間。"
-    {
-        if [ ! -L "$CLAUDE_TMP_DIR" ]; then
-            large_children "$CLAUDE_TMP_DIR/s" "Claude 工作階段，先檢查 scratchpad 內的專案與建置產物"
+    local kb verdict kind why path n=0 total sdk="${HOME}/Library/Android/sdk" pads="${CLAUDE_TMP_DIR}/s"
+    # 先建檔：路徑不能寫就不必等幾十秒的掃描；set -C 讓已存在的檔案不被覆蓋
+    if [ -n "$OUTPUT_FILE" ] && ! (set -C; : > "$OUTPUT_FILE") 2>/dev/null; then
+        log_error "檔案已存在或無法建立，沒有執行：${OUTPUT_FILE}"
+        return 0
+    fi
+    log_info "只列不刪：至少 100 MiB 的開發目錄，量大小可能要一分鐘"
+    LARGE_ROWS=""
+    LARGE_CLAUDE_WHY=""
+    if [ -d "$pads" ]; then
+        claude_open_sessions
+        claude_owned_pads
+        LARGE_CLAUDE_WHY=$(claude_blocked true)
+        claude_used_files || LARGE_CLAUDE_WHY="lsof 沒有輸出，無法確認有沒有程式在用"
+        # claude_keep 用實體路徑比對 lsof 的結果
+        [ -L "$pads" ] || pads=$(cd "$pads" 2>/dev/null && pwd -P) || pads="${CLAUDE_TMP_DIR}/s"
+    fi
+    large_refs
+    LARGE_IMAGES="$(clean_old_system_images "${sdk}/system-images")
+"
+    large_rows "$pads" "Claude scratchpad" "$pads"/* "$pads"/.cleaning-*
+    large_rows "${HOME}/.gradle/caches" "Gradle 快取" "${HOME}/.gradle/caches"/*
+    large_rows "${HOME}/.gradle/wrapper/dists" "Gradle 發行版" "${HOME}/.gradle/wrapper/dists"/*
+    large_rows "${sdk}/system-images" "Android 系統映像" "${sdk}/system-images"/*/*/*
+    large_rows "${sdk}/ndk" "Android NDK" "${sdk}/ndk"/*
+
+    LARGE_ROWS=$(LC_ALL=C sort -nr <<< "$LARGE_ROWS" | sed '/^$/d')
+    total=$(grep -c . <<< "$LARGE_ROWS" || true)
+    while IFS='	' read -r kb verdict kind why path; do
+        [ -n "$kb" ] || continue
+        n=$((n + 1))
+        [ "$n" -gt 15 ] || log_info "$(human "$kb") [${verdict}] ${kind} — ${why} — ${path}"
+    done <<< "$LARGE_ROWS"
+    log_info "共 ${total} 個，畫面最多列 15 個"
+    if [ -n "$OUTPUT_FILE" ]; then
+        if { printf '大小（MiB）\t判斷\t種類\t依據\t路徑\n'
+             awk -F'\t' -v OFS='\t' 'NF {$1 = int($1 / 1024); print}' <<< "$LARGE_ROWS"; } > "$OUTPUT_FILE"; then
+            log_info "全部結果：${OUTPUT_FILE}"
+        else
+            log_error "寫入失敗，內容不完整：${OUTPUT_FILE}"
         fi
-        large_children "$HOME/.gradle/caches" "Gradle 快取，清除後需重建或下載依賴"
-        large_children "$HOME/.gradle/wrapper/dists" "Gradle 發行版，離線建置可能需要"
-        large_children "$HOME/Library/Android/sdk/system-images" "Android 模擬器映像，請用 SDK Manager 管理"
-        large_children "$HOME/Library/Android/sdk/ndk" "Android NDK，先確認專案指定的版本"
-    } | LC_ALL=C sort -nr | sed -n '1,15p' | while IFS=$'\t' read -r kb item; do
-        log_info "$(awk -v n="$kb" 'BEGIN {printf "%.2f GiB", n/1048576}') — $item"
-    done
+    fi
 }
 
 if [ "$LARGE_DEV" = true ]; then
-    report_large_dev || exit 1
-    exit 0
-fi
-
-# 獨立模式，不跑 A–D 或 log 輪替。只接受剛列出的完整名稱。
-review_busy() {
-    local rc=0
-    owner_running review_tools || rc=$?
-    case "$rc" in
-        1) return 1 ;;
-        0) log_skip "跳過 $1，$(owner_label review_tools) 其中之一正在執行" ;;
-        *) log_error "無法確認擁有者狀態，保留 $1（pgrep $rc）" ;;
-    esac
-    return 0
-}
-
-review_xcode_dir() {
-    local root="$1" base="$2" label="$3" pattern="$4" path name answer identity current found=false
-    if [ -L "$root" ] || [ -n "$(symlink_parent "$root" "$base")" ]; then
-        log_skip "$label 路徑含 symlink，略過"
-        return
-    fi
-    for path in "$root"/*; do
-        [ -d "$path" ] && [ ! -L "$path" ] || continue
-        name=${path##*/}
-        [[ "$name" =~ $pattern ]] || continue
-        found=true
-        if [ "$label" = Instruments ] && [ "$(dir_kb "$path")" = 0 ]; then
-            log_info "Instruments — 0 KB 或無法量測，保留 — $path"
-            continue
-        fi
-        identity=$(stat -f '%d:%i:%m' "$path") || { log_error "無法辨識 $path，保留"; continue; }
-        log_info "$label — $(human "$(dir_kb "$path")") — $path"
-        [ "$DRY_RUN" = false ] || continue
-        review_busy "$label" && continue
-        printf '永久刪除請輸入「%s」，直接按 Enter 保留：' "$name"
-        IFS= read -r answer && [ "$answer" = "$name" ] || continue
-        review_busy "$label" && continue
-        if [ -L "$base" ] && [ "$base" != "$HOME" ]; then
-            log_skip "快取根目錄變成 symlink，略過"
-        elif ! current=$(stat -f '%d:%i:%m' "$path"); then
-            log_error "無法重新辨識 $path，保留"
-        elif [ "$current" != "$identity" ]; then
-            log_skip "項目已變動，略過 $name"
-        else
-            clean purge "$path" "$label" "$base"
-        fi
-    done
-    [ "$found" = true ] || log_info "$label 無符合項目"
-}
-
-review_xcode() {
-    local cache
-    log_info "iOS DeviceSupport 是 Xcode 真機除錯用的符號資料。刪除可能影響舊版當機報告解析，再接實機時需要重新準備。"
-    review_xcode_dir "$HOME/Library/Developer/Xcode/iOS DeviceSupport" "$HOME" "iOS DeviceSupport" \
-        '^(iPhone|iPad|iPod)[0-9]+,[0-9]+ [0-9.]+ [(][A-Za-z0-9]+[)]$'
-    log_info "Instruments 未儲存的效能分析錄製可用來檢查 CPU、記憶體等。永久刪除後無法再開啟，請先儲存要保留的錄製。"
-    if ! cache=$(getconf DARWIN_USER_CACHE_DIR 2>/dev/null) || [[ "$cache" != /*/C/ ]]; then
-        log_error "無法取得使用者快取目錄，略過 Instruments"
-        return
-    fi
-    cache=${cache%/}
-    # 假 HOME 不會改變 getconf 的回傳值。停用工具時只接受沙盒內的快取。
-    if [ "$DISABLE_TOOL_COMMANDS" = true ] && [ "$cache" != "$HOME/C" ]; then
-        log_skip "停用外部工具時不處理 HOME 外的 Instruments 快取"
-        return
-    fi
-    [ -d "$cache" ] && [ ! -L "$cache" ] || { log_skip "快取根目錄無效"; return; }
-    review_xcode_dir "$cache/com.apple.dt.Instruments/path_manager" "$cache" "Instruments" \
-        '^xrtmp__[0-9]+[.][A-Za-z0-9]+$'
-}
-
-if [ "$REVIEW_XCODE" = true ]; then
-    review_xcode
-    if [ "$DRY_RUN" = true ]; then log_info "預覽完成，未刪除。加 --apply 可逐筆確認。"; else log_info "已釋放 $(human "$TOTAL_FREED_KB")，log 位於 $LOG_FILE"; fi
+    report_large_dev
     [ "$HAD_ERROR" = false ] || exit 1
     exit 0
 fi

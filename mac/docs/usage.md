@@ -7,21 +7,22 @@ log 寫在 `~/logs/clean-dev-mac/`。
 
 ## 找出大型開發目錄
 
-在 `mac/` 執行 `bash clean-dev-mac.sh --large-dev`，依占用量列出至少 100 MiB 的前 15 個目錄。
-範圍包括 Claude 暫存的 `s/` 工作階段、Gradle 快取與 Wrapper 發行版、Android SDK 系統映像與 NDK 版本。
-這份報告只列大小、位置與處理建議，不能搭配其他清理選項。已占用的空間可能包含使用中的專案或工具鏈。
+`./clean-dev-mac.sh --large-dev` 只列不刪：列出至少 100 MiB 的目錄，標出能不能刪與依據，畫面印最大的 15 個。
+加 `--output FILE` 把全部結果另存成 TSV，可用 Numbers 或 Excel 逐列核對；檔案已存在就不執行，不會覆蓋。
+這個模式只能單獨執行，和 `--apply` 或其他清理選項並用時以 exit code 2 結束。讀不到或量不完整的目錄會印 WARN。
 
-## 逐筆檢查 Xcode 資料
+| 判斷 | 意思 |
+|---|---|
+| 可刪 | 刪掉只需重新下載或重建，或所屬 session 已結束。依據欄寫的指令會刪它；擁有者 app 還在跑時，那個指令會跳過 |
+| 保留 | 還在用 |
+| 自行確認 | script 判斷不了，依據欄寫原因 |
 
-在 `mac/` 執行 `bash clean-dev-mac.sh --review-xcode` 預覽所有符合項目的名稱、大小與路徑。
-執行 `bash clean-dev-mac.sh --review-xcode --apply` 後，每筆輸入完整名稱才永久刪除。按 Enter、輸入不符或遇到 EOF 都保留。
-這個模式不限天數，預設只預覽，唯一可搭配的選項是 `--apply`，略過 A–D 級及舊 log 輪替。一般 B 級的 90 天規則仍然有效。
-
-- `~/Library/Developer/Xcode/iOS DeviceSupport` 下含機型、系統版本及組建編號的目錄存放真機除錯符號。清除後可能影響舊版當機報告解析，再接該版本裝置時需要重新準備。
-- `getconf DARWIN_USER_CACHE_DIR` 回傳的目錄下，僅檢查 `com.apple.dt.Instruments/path_manager/xrtmp__<數字>.<英數字>` 目錄。這些未儲存的效能錄製刪除後無法復原。請先儲存仍需分析的紀錄。
-
-Xcode、xcodebuild、Instruments 或 xctrace 執行時會略過刪除。無法確認執行狀態時會保留並回報錯誤。
-Instruments 目錄為 0 KB 或無法量測時會保留。沙盒測試需用假 getconf 回傳 `$HOME/C/`，設 `DISABLE_TOOL_COMMANDS=true` 時只接受這個位置。
+| 種類 | 怎麼判斷 |
+|---|---|
+| Claude scratchpad | 和 A 級同一套規則：session 已結束、閒置超過 `CLAUDE_TMP_DAYS` 天才是可刪 |
+| Gradle 快取 | 都是可刪，會重新下載或重建。B 級一次清整個 `caches`，不分版本 |
+| Android 系統映像 | 和 B 級同一套規則：不是最新版、也沒有 AVD 在用才是可刪 |
+| Gradle 發行版、Android NDK | 在 `CLEAN_PROJECT_DIRS` 的專案設定檔裡找版本號，找到就保留並列出檔案；找不到是自行確認，因為專案可能用工具的預設版本。script 不清這兩種 |
 
 ## 用法
 
@@ -44,6 +45,8 @@ Instruments 目錄為 0 KB 或無法量測時會保留。沙盒測試需用假 g
 | `--include-projects` | 加跑 C 級，目錄取自 `CLEAN_PROJECT_DIRS`；沒設就以 exit code 2 結束。同時有 `--projects` 時只掃 `--projects` 指定的 |
 | `--projects DIR` | 加跑 C 級；可重複指定，或用冒號分隔多個目錄。DIR 不做 glob 展開；`~`、`/`、`~` 的上層目錄與 `~/Library` 底下會被拒絕（見 C 級） |
 | `--stale-days N` | C 級的門檻天數（預設 30，最小 1）；天數語意見[天數怎麼算](#天數怎麼算) |
+| `--large-dev` | 單獨執行，只列不刪，見[找出大型開發目錄](#找出大型開發目錄) |
+| `--output FILE` | 搭配 `--large-dev`，把全部結果另存成 TSV |
 | `-h`, `--help` | 顯示說明 |
 
 未知參數、`--stale-days` 或 `KEEP_LOGS_DAYS` 不是 1 以上的整數、`HOME` 是空的／`/`／不存在的目錄時，
@@ -57,7 +60,7 @@ Instruments 目錄為 0 KB 或無法量測時會保留。沙盒測試需用假 g
 | `CODE_SIGN_CLONE_BASE` | `$(dirname $(getconf DARWIN_USER_TEMP_DIR))/X` | Chrome／Edge code_sign_clone 的上層目錄 |
 | `CLAUDE_TMP_DIR` | `/private/tmp/claude-<UID>` | Claude Code 暫存目錄 |
 | `CLAUDE_TMP_DAYS` | 1 | 已結束的 Claude Code session 的 scratchpad 閒置超過幾天才清，範圍 1–99999；還開著的不論多久都不清 |
-| `CLEAN_PROJECT_DIRS` | 未設 | 放專案的目錄，冒號分隔多個；加 `--include-projects` 才會掃，單獨設定不會多清東西。拒絕規則與 `--projects` 相同 |
+| `CLEAN_PROJECT_DIRS` | 未設 | 放專案的目錄，冒號分隔多個；加 `--include-projects` 才會掃，單獨設定不會多清東西。`--large-dev` 也用它找專案用到的 Gradle 與 NDK 版本。拒絕規則與 `--projects` 相同 |
 | `DISABLE_TOOL_COMMANDS` | false | 設為 `true` 時不執行 simctl、brew、npm、pnpm、go、dotnet、`dart pub cache gc` 等外部指令（連 `pnpm store path`、`go env`、`simctl list devices` 這種只查詢的也不跑），log 記「略過（DISABLE_TOOL_COMMANDS）」；D 級的 iOS 模擬器與 runtime 整項略過（不改成直接刪目錄）；pub cache 改走路徑清理，log 記「DISABLE_TOOL_COMMANDS=true，不執行 dart pub cache gc，改用路徑清理」；找 Flutter SDK 時也只認 `FLUTTER_ROOT`，不看 PATH 與預設安裝位置 |
 | `FLUTTER_ROOT` | 未設 | Flutter SDK 根目錄，B 級會清它的 `bin/cache`。沒設時依序找 PATH 上的 `flutter`、`~/development/flutter`、`~/flutter`、`~/sdk/flutter`、`/opt/flutter`。有設就只用它，驗證不過就不清、也不改找別的位置 |
 | `PUB_CACHE` | `~/.pub-cache` | pub cache 位置；要通過驗證才清（見 B 級說明） |

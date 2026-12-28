@@ -7,15 +7,8 @@
 
 ## 找出大型開發目錄
 
-在 `mac/` 執行 `bash clean-dev-mac.sh --large-dev`，依占用量列出至少 100 MiB 的前 15 個目錄。
-範圍包括 Claude 暫存的 `s/` 工作階段、Gradle 快取與 Wrapper 發行版、Android SDK 系統映像與 NDK 版本。
-這份報告只列大小、位置與處理建議，不能搭配其他清理選項。已占用的空間可能包含使用中的專案或工具鏈。
-
-## 逐筆檢查真機除錯資料與效能錄製
-
-在 `mac/` 執行 `bash clean-dev-mac.sh --review-xcode` 可查看每筆大小、路徑與刪除影響。
-加上 `--apply` 後輸入完整名稱才會永久刪除，直接按 Enter 保留。這個模式單獨執行，略過 A–D 級。
-Instruments 目錄為 0 KB 或無法量測時會保留。一般 B 級仍會清除超過 90 天的 DeviceSupport。
+`./clean-dev-mac.sh --large-dev` 只列不刪：列出至少 100 MiB 的目錄，標出能不能刪與依據，畫面印最大的 15 個。
+加 `--output ~/large-dev.tsv` 可把全部結果存成檔案逐列核對。判斷的依據見 [docs/usage.md](docs/usage.md#找出大型開發目錄)。
 
 ## 安全設計
 
