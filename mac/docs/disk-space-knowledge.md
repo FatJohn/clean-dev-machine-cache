@@ -231,8 +231,8 @@ script 不涵蓋：volume 裡可能有資料，一定要先看過 `docker system
 
 | 項目 | 路徑 | 典型大小 | 是什麼 | 怎麼清 | 代價 | script |
 |---|---|---|---|---|---|---|
-| Chrome code_sign_clone | `$(dirname $(getconf DARWIN_USER_TEMP_DIR))/X/com.google.Chrome.code_sign_clone` | 每份約 1.4 GB，會累積多份（實例 10 份 13.86） | 更新時驗章用的整份 app 副本殘留 | 結束 Chrome 後清空該目錄 | 無 | A |
-| Edge code_sign_clone | 同上，`com.microsoft.edgemac.code_sign_clone` | 實例 1.07 | 同上 | 結束 Edge 後清空 | 無 | A |
+| Chrome code_sign_clone | `$(dirname $(getconf DARWIN_USER_TEMP_DIR))/X/com.google.Chrome.code_sign_clone` | `du` 每份約 1.4 GB，會累積多份；是 APFS clone，和已安裝的版本相同時幾乎不占空間（實測 173 份 `du` 報 254 GiB，獨占 0） | 更新時驗章用的整份 app 副本殘留 | 結束 Chrome 後清空該目錄 | 無 | A |
+| Edge code_sign_clone | 同上，`com.microsoft.edgemac.code_sign_clone` | 同上 | 同上 | 結束 Edge 後清空 | 無 | A |
 | Chrome 快取 | `~/Library/Caches/Google/Chrome` | 數百 MB | 網頁快取 | 清空 | 網頁重新載入 | B |
 | Edge 快取 | `~/Library/Caches/Microsoft Edge` | 實例 2.01 | 網頁快取 | 清空 | 同上 | B |
 | Chrome 裝置端 AI 模型 | `~/Library/Application Support/Google/Chrome/OptGuideOnDeviceModel` | 實例 3.98 | Chrome 內建 AI 功能的模型 | 見下方 | 相關功能無法使用 | 不涵蓋 |
@@ -315,5 +315,6 @@ script 不涵蓋：volume 裡可能有資料，一定要先看過 `docker system
 - 單一最大宗是 Android（SDK＋AVD 合計超過 50），其中一半是沒有 AVD 在用的 system-image、
   多版 NDK 與 Quick Boot 快照。這些都要人判斷，所以留在手動清單。
 - Chrome code_sign_clone 是「不知道它存在就永遠不會清」的典型：一份 1.4 GiB、每次更新可能多一份。
+  但這是逐份加總的大小：副本是 APFS clone，和已安裝的版本相同時刪了幾乎不會多出空間（2026-12-29 實測）。
 - 單位要小心：`df` 與「系統設定」用 GB（10⁹），`gpscan-summary.py` 與 `du -h` 用 GiB（2³⁰）。
   494 GB 的 volume 在工具裡是 460 GiB。
