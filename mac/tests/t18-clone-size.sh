@@ -32,9 +32,11 @@ a_log "$SB/dry.txt" "會清除 Edge code_sign_clone（更新留下的簽章副�
 a_eq "$(total "$SB/none.txt" 可釋放)" "3.0 MB" "對照：沒有副本時總量是 3 MB 的 log"
 a_eq "$(total "$SB/dry.txt" 可釋放)" "3.0 MB" "dry-run：副本不計入總量"
 
-fake_running "Microsoft Edge"
-run_script "$H" > "$SB/busy.txt" 2>&1
-a_logend "$SB/busy.txt" "會跳過 Edge code_sign_clone：Microsoft Edge 正在執行" "Edge 在跑：跳過，且不印大小"
+for b in "Chrome|Google Chrome" "Edge|Microsoft Edge"; do
+    fake_running "${b#*|}"
+    run_script "$H" > "$SB/busy.txt" 2>&1
+    a_logend "$SB/busy.txt" "會跳過 ${b%%|*} code_sign_clone：${b#*|} 正在執行" "${b%%|*} 在跑：跳過，且不印大小"
+done
 
 fake_running ""
 run_script "$H" --apply > "$SB/apply.txt" 2>&1
