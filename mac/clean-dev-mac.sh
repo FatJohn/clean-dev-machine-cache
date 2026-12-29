@@ -315,7 +315,9 @@ days_to_min() {
 #   purge — 連目錄本身一起刪
 #   empty — 保留目錄本身，只清內容
 #   起點：中間層 symlink 檢查的起點（見 symlink_parent），預設 HOME
-#   大小：呼叫端已經量過就傳入，這裡不再量（大目錄要量十幾秒，會拉開「確認沒人用」與刪除的間隔）
+#   大小：呼叫端已經量過就傳入，這裡不再量（大目錄要量十幾秒，會拉開「確認沒人用」與刪除的間隔）。
+#     傳 shared 表示內容是 APFS clone：du 把共用的空間每份都算一次（實測 173 份報 254 GB，獨占 0），
+#     所以不量、不印大小，也不計入總計
 clean() {
     local mode="$1" path="$2" desc="$3" base="${4:-}" kb="${5:-}"
 
@@ -340,10 +342,19 @@ clean() {
         return 0
     fi
 
-    [ -n "$kb" ] || kb=$(dir_kb "$path")
+    local size freed
+    if [ "$kb" = shared ]; then
+        kb=0
+        size="與 app 本體共用空間，實際釋放通常很少，不計入總量"
+        freed="$size"
+    else
+        [ -n "$kb" ] || kb=$(dir_kb "$path")
+        size=$(human "$kb")
+        freed="釋放 ${size}"
+    fi
 
     if [ "$DRY_RUN" = true ]; then
-        log_info "[DRY-RUN] 會清除 ${desc} — $(human "$kb") — ${path}"
+        log_info "[DRY-RUN] 會清除 ${desc} — ${size} — ${path}"
         TOTAL_FREED_KB=$((TOTAL_FREED_KB + kb))
         return 0
     fi
@@ -357,7 +368,7 @@ clean() {
     fi
 
     if [ "$ok" = true ]; then
-        log_info "✓ 已清除 ${desc} — 釋放 $(human "$kb") — ${path}"
+        log_info "✓ 已清除 ${desc} — ${freed} — ${path}"
         TOTAL_FREED_KB=$((TOTAL_FREED_KB + kb))
     else
         log_error "✗ 清除失敗（權限或檔案被佔用）：${desc} — ${path}"
@@ -553,10 +564,11 @@ tier_a_code_sign_clone() {
     local chrome="${CODE_SIGN_CLONE_BASE}/com.google.Chrome.code_sign_clone"
     local edge="${CODE_SIGN_CLONE_BASE}/com.microsoft.edgemac.code_sign_clone"
 
-    skip_if_busy "$chrome" "Chrome code_sign_clone" chrome \
-        || clean empty "$chrome" "Chrome code_sign_clone（更新留下的簽章副本）"
-    skip_if_busy "$edge" "Edge code_sign_clone" edge \
-        || clean empty "$edge" "Edge code_sign_clone（更新留下的簽章副本）"
+    # skip_if_busy 的路徑傳空字串：不印大小，理由同 clean 的 shared
+    skip_if_busy "" "Chrome code_sign_clone" chrome \
+        || clean empty "$chrome" "Chrome code_sign_clone（更新留下的簽章副本）" "" shared
+    skip_if_busy "" "Edge code_sign_clone" edge \
+        || clean empty "$edge" "Edge code_sign_clone（更新留下的簽章副本）" "" shared
 }
 
 tier_a_xcode() {
@@ -1929,9 +1941,9 @@ else
 fi
 
 if [ "$DRY_RUN" = true ]; then
-    log_info "可釋放（估計；官方指令項目以目錄大小計，為上限；brew 與模擬器 runtime 未計入）：$(human "$TOTAL_FREED_KB")"
+    log_info "可釋放（估計；官方指令項目以目錄大小計，為上限；brew、模擬器 runtime 與 code_sign_clone 未計入）：$(human "$TOTAL_FREED_KB")"
 else
-    log_info "已釋放（依目錄前後大小計；brew 與模擬器 runtime 未計入）：$(human "$TOTAL_FREED_KB")"
+    log_info "已釋放（依目錄前後大小計；brew、模擬器 runtime 與 code_sign_clone 未計入）：$(human "$TOTAL_FREED_KB")"
 fi
 log_info "結束後磁碟 /：$(free_space)"
 log_info "log：${LOG_FILE}"
