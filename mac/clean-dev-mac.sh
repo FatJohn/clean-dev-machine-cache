@@ -1699,75 +1699,43 @@ tier_d_ios_simulators() {
     simctl_runtime_delete --outdated "已有更新版本的模擬器 runtime"
 }
 
-# avd_data_dirs <.ini>  印出這個 .ini 指到、而且存在的資料目錄，一行一個；讀不到就不印。
-#   path= 是完整路徑，家目錄改名或搬家後會失效，這時有效的是相對於 ~/.android 的 path.rel=，所以兩個都看
-avd_data_dirs() {
-    local text path rel d
-    text=$(cat "$1" 2>/dev/null) || return 0
-    path=$(sed -n 's/^path[[:space:]]*=[[:space:]]*//p' <<< "$text" | sed 's/[[:space:]]*$//')
-    rel=$(sed -n 's/^path\.rel[[:space:]]*=[[:space:]]*//p' <<< "$text" | sed 's/[[:space:]]*$//')
-    for d in "$path" "${rel:+${HOME}/.android/${rel}}"; do
-        [ -z "$d" ] || [ ! -d "$d" ] || printf '%s\n' "$d"
-    done
-}
-
-# dir_within <A> <B>  A 就是 B、或在 B 裡面就回 0。用 -ef 比 inode，不比字串：
-#   macOS 預設不分大小寫，同一個目錄可以寫成不同的字串
-dir_within() {
-    local d; d=$(norm_phys "$1")
-    while [ -n "$d" ]; do
-        [ ! "$d" -ef "$2" ] || return 0
-        [ "$d" != / ] || break
-        d=$(dirname "$d")
-    done
-    return 1
+# avd_is_standard <avd 目錄> <名稱>  資料就在 <名稱>.avd、.ini 也指到它就回 0。
+#   只認 avdmanager 寫出來的格式，每一行逐字比對；刻意不去理解其他寫法（相對路徑、symlink、空白、
+#   大小寫），猜錯就會把要保留的資料當成別台刪掉
+avd_is_standard() {
+    local dir="$1/$2.avd" ini="$1/$2.ini" line has_path=false
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "${dir}/config.ini" ] || return 1
+    [ -f "$ini" ] && [ ! -L "$ini" ] && [ -r "$ini" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "path=${dir}") has_path=true ;;
+            "path.rel=avd/$2.avd"|avd.ini.encoding=*|target=*) ;;
+            *) return 1 ;;
+        esac
+    done < "$ini"
+    [ "$has_path" = true ]
 }
 
 # clean_other_avds <avd 目錄>  有 --keep-simulator 時刪掉其他 AVD（第一層的 X.avd 與 X.ini）。
-#   資料刪了救不回來，而要保留的 .ini 可能損壞或指錯地方，所以不是「除了要保留的都刪」，
-#   而是只刪 X.ini 明確指到、又和要保留的資料無關的 X.avd；其他一律留著並說明
+#   資料刪了救不回來，所以先看完每一台，有一台不是標準格式就完全不動，都確認過才開始刪
 clean_other_avds() {
-    local avd="$1" f name d kept="" ok found=false
-    for f in "$avd"/*.ini; do
-        keep_simulator "$(basename "$f" .ini)" || continue
-        ok=false
-        while IFS= read -r d; do
-            [ -n "$d" ] && [ -f "${d}/config.ini" ] || continue
-            ok=true; kept="${kept}${d}
-"
-        done <<< "$(avd_data_dirs "$f")"
-        if [ "$ok" = false ]; then
-            log_warn "找不到要保留的 AVD 資料放在哪裡，Android AVD 整項略過：${f}"
-            return 0
-        fi
-    done
+    local avd="$1" f name odd=false found=false
     for f in "$avd"/*.avd "$avd"/*.ini; do
         [ -e "$f" ] || [ -L "$f" ] || continue
-        name=$(basename "$f"); name="${name%.*}"
+        name=$(basename "$f")
+        avd_is_standard "$avd" "${name%.*}" && continue
+        odd=true
+        log_warn "Android AVD：${name} 不是標準格式（要有同名的 .avd 與 .ini，而且 .ini 的 path 指到那個 .avd）"
+    done
+    if [ "$odd" = true ]; then
+        log_warn "無法確定要保留的資料放在哪裡，這次不刪任何 Android AVD"
+        return 0
+    fi
+    for f in "$avd"/*.avd; do
+        [ -d "$f" ] || continue
+        name=$(basename "$f" .avd)
         if keep_simulator "$name"; then
-            log_info "Android AVD：保留 $(basename "$f")"
-            continue
-        fi
-        case "$f" in *.ini)
-            # 有同名 .avd 的 .ini 在上面和資料一起處理過了
-            [ -e "${avd}/${name}.avd" ] || [ -L "${avd}/${name}.avd" ] || [ ! -e "$f" ] \
-                || log_skip "Android AVD：${name}.ini 的資料不在 ${name}.avd，保留"
-            continue ;;
-        esac
-        ok=false
-        while IFS= read -r d; do
-            [ -z "$d" ] || [ ! "$d" -ef "$f" ] || ok=true
-        done <<< "$(avd_data_dirs "${avd}/${name}.ini")"
-        if [ -L "$f" ] || [ "$ok" = false ]; then
-            log_skip "Android AVD：${name}.ini 沒有指到 ${name}.avd，或它是 symlink，不確定是誰的資料，保留"
-            continue
-        fi
-        while IFS= read -r d; do
-            [ -n "$d" ] || continue
-            if dir_within "$d" "$f" || dir_within "$f" "$d"; then ok=false; fi
-        done <<< "$kept"
-        if [ "$ok" = false ]; then
-            log_skip "Android AVD：要保留的 AVD 在用，保留 ${name}.avd"
+            log_info "Android AVD：保留 ${name}"
             continue
         fi
         found=true

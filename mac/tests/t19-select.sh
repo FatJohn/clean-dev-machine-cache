@@ -94,87 +94,71 @@ a_exists "$I/android-34/$G" "apply：預覽說保留的映像這次就不刪（�
 a_empty_dir "$AVD" "apply：AVD 全部清空"
 
 echo "[--keep-simulator：Android AVD]"
-seed
-mkdir -p "$AVD/gradle-managed" "$AVD/Data.avd" "$AVD/Lost.avd"
-cp "$AVD/Beta.avd/config.ini" "$AVD/Data.avd/config.ini"; cp "$AVD/Beta.avd/config.ini" "$AVD/Lost.avd/config.ini"
-rm -r "$AVD/Beta.avd"; printf 'path=%s\r\n' "$AVD/Data.avd" > "$AVD/Beta.ini"      # 資料目錄與名稱不同
-run_script "$H" --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
-a_exists "$AVD/Alpha.avd" "dry-run：不刪"
-a_log "$OUTFILE" "[DRY-RUN] 會清除 Android AVD Alpha（" "dry-run：列出沒保留的"
-run_script "$H" --apply --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
+# std_ini <名稱>  寫出 avdmanager 產生的 .ini 格式
+std_ini() { printf 'avd.ini.encoding=UTF-8\npath=%s\npath.rel=avd/%s.avd\ntarget=android-33\n' "$AVD/$1.avd" "$1" > "$AVD/$1.ini"; }
+# avd_seed  Alpha、Beta、Gam 三台都是標準格式
+avd_seed() {
+    seed; mkdir "$AVD/Gam.avd"; cp "$AVD/Beta.avd/config.ini" "$AVD/Gam.avd/config.ini"
+    std_ini Alpha; std_ini Beta; std_ini Gam
+}
+avd_tree() { (cd "$AVD" && find . | sort); }
+keep_beta() { run_script "$H" "$@" --simulators --keep-simulator Beta > "$OUTFILE" 2>&1; }
+avd_seed; mkdir "$AVD/gradle-managed"; before=$(avd_tree)
+keep_beta
+a_eq "$(avd_tree)" "$before" "dry-run：不刪"
+for n in Alpha Gam; do
+    a_log "$OUTFILE" "[DRY-RUN] 會清除 Android AVD ${n}（" "dry-run：列出沒保留的 ${n}"
+    a_log "$OUTFILE" "[DRY-RUN] 會清除 Android AVD ${n} 的 .ini" "dry-run：列出 ${n} 的 .ini"
+done
+a_nolog "$OUTFILE" "會清除 Android AVD Beta" "dry-run：不列要保留的"
+keep_beta --apply
 a_eq "$?" 0 "exit 0"
-a_gone "$AVD/Alpha.avd" "沒保留的資料刪除"
-a_gone "$AVD/Alpha.ini" "沒保留的 .ini 刪除"
-a_exists "$AVD/Lost.avd" "沒有 .ini 的資料目錄：不確定是誰的，保留"
-a_exists "$AVD/Beta.ini" "要保留的 .ini 保留"
-a_exists "$AVD/Data.avd/config.ini" "要保留的 AVD 的資料目錄（名稱不同）保留"
-a_exists "$AVD/gradle-managed" "不是單獨一台的目錄不動"
+a_eq "$(avd_tree)" ".
+./Beta.avd
+./Beta.avd/config.ini
+./Beta.ini
+./gradle-managed" "只剩要保留的那台與不是 AVD 的目錄"
 a_exists "$I/android-34/$G" "要保留的 AVD 用的映像保留"
 
-# beta_ini <.ini 內容> [資料目錄]  Beta 的資料改放在 Data.avd（或指定的目錄），.ini 換成指定內容，然後保留 Beta 執行 apply
-beta_ini() {
-    seed
-    local data="${2:-$AVD/Data.avd}"
-    mkdir -p "$(dirname "$data")"; mv "$AVD/Beta.avd" "$data"
-    printf '%b' "$1" > "$AVD/Beta.ini"
-    run_script "$H" --apply --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
-    a_exists "$data/config.ini" "保留的資料還在：$3"
-}
-beta_ini "path=/nonexistent/.android/avd/Data.avd\npath.rel=avd/Data.avd\n" "" "path= 失效（家目錄改名），path.rel= 有效"
-a_gone "$AVD/Alpha.avd" "path.rel= 認得出來：其他 AVD 照刪"
-beta_ini "path=$AVD/Data.avd  \r\n" "" "path= 結尾有空白與 CRLF"
-a_gone "$AVD/Alpha.avd" "結尾空白認得出來：其他 AVD 照刪"
-beta_ini "path=$AVD/Alpha.avd/inner\n" "$AVD/Alpha.avd/inner" "資料放在另一台的目錄裡"
-if [ "$SB/X" -ef "$SB/x" ] || { mkdir -p "$SB/Case" && [ "$SB/Case" -ef "$SB/case" ]; }; then
-    beta_ini "path=$AVD/data.AVD\n" "" "path= 只有大小寫不同（檔案系統不分大小寫）"
-    a_gone "$AVD/Alpha.avd" "大小寫不同認得出來：其他 AVD 照刪"
-else
-    skip "檔案系統分大小寫，略過 path= 大小寫不同的案例"
-fi
-# .ini 損壞或指錯，但指到的是另一台存在的 AVD：看起來找到了，真正的資料也不能刪
-for c in " path=$AVD/Data.avd\npath.rel=avd/Alpha.avd\n" "\0357\0273\0277path=$AVD/Data.avd\npath.rel=avd/Alpha.avd\n" "path=\npath=$AVD/Data.avd\npath.rel=avd/Alpha.avd\n" "path=$AVD/Alpha.avd\n"; do
-    beta_ini "$c" "" "指到另一台（${c}）"
-done
-mkdir -p "$SB/empty"
-for c in "" "path=/nonexistent/Data.avd\n" "path=/nonexistent/Data.avd\npath.rel=avd/nope.avd\n" "path=/nonexistent/Data.avd\npath.rel=avd\n" \
-    "path=$AVD\n" "path=$AVD/\n" "path=$H\n" "path=$SB/empty\n"; do
-    beta_ini "$c" "" "認不出位置（${c:-空的 .ini}）"
-    a_exists "$AVD/Alpha.avd" "認不出位置：AVD 整項不刪"
-    a_log "$OUTFILE" "找不到要保留的 AVD 資料放在哪裡" "log：說明原因"
-done
-seed; chmod 000 "$AVD/Beta.ini"
-run_script "$H" --apply --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
-a_exists "$AVD/Alpha.avd" "要保留的 .ini 讀不到：AVD 整項不刪"
-chmod 600 "$AVD/Beta.ini"
+avd_seed; mkdir "$AVD/Alpha.avd/locked"; : > "$AVD/Alpha.avd/locked/f"; chmod 500 "$AVD/Alpha.avd/locked"
+keep_beta --apply
+a_exists "$AVD/Alpha.ini" "資料沒刪掉：.ini 也留著"
+chmod 700 "$AVD/Alpha.avd/locked"
 
-echo "[.ini 只在資料真的會被刪時才刪，預覽與實際一致]"
-# ini_stays <說明>  Alpha 的 .ini 不刪，預覽也不列
-ini_stays() {
-    run_script "$H" --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
-    a_nolog "$OUTFILE" "會清除 Android AVD Alpha" "預覽不列 .ini：$1"
-    run_script "$H" --apply --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
-    a_exists "$AVD/Alpha.ini" ".ini 留著：$1"
-    a_log "$OUTFILE" "[SKIP] Android AVD：" "log 說明為什麼留著：$1"
+echo "[有一台 AVD 不是標準格式：全部不動，並列出是哪一台]"
+# odd <名稱> <說明>  呼叫前先把那一台弄成不標準；預覽與實際都不能刪任何 AVD
+odd() {
+    local before; before=$(avd_tree)
+    keep_beta
+    a_nolog "$OUTFILE" "會清除 Android AVD" "預覽不列任何 AVD：$2"
+    keep_beta --apply
+    a_eq "$(avd_tree)" "$before" "全部不動：$2"
+    a_log "$OUTFILE" "[WARN] Android AVD：$1 不是標準格式" "log 指出是哪一台：$2"
 }
-seed; mkdir -p "$SB/avd data"; mv "$AVD/Alpha.avd" "$SB/avd data/a"; ln -s "$SB/avd data/a" "$AVD/Alpha.avd"
-ini_stays "資料目錄是 symlink"
-a_exists "$SB/avd data/a/config.ini" "資料目錄是 symlink：不跟進去刪"
-seed; mv "$AVD/Alpha.avd" "$SB/avd data/ext.avd"; printf 'path=%s\n' "$SB/avd data/ext.avd" > "$AVD/Alpha.ini"
-ini_stays "資料放在 ~/.android/avd 以外"
-seed; rm -r "$AVD/Alpha.avd"; echo "path=/Volumes/cdmc-not-mounted/Alpha.avd" > "$AVD/Alpha.ini"
-ini_stays "資料在沒掛載的外接碟"
-seed; chmod 000 "$AVD/Alpha.ini"; ini_stays ".ini 讀不到"; chmod 600 "$AVD/Alpha.ini"
-a_exists "$AVD/Alpha.avd" ".ini 讀不到：資料也留著"
-seed; printf 'path=%s\n' "$AVD/Alpha.avd" > "$AVD/Beta.ini"
-ini_stays "資料由要保留的 AVD 使用"
-seed; run_script "$H" --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
-a_log "$OUTFILE" "會清除 Android AVD Alpha 的 .ini" "一般情況：預覽列出 .ini"
-seed; printf 'path=%s/\n' "$AVD/Alpha.avd" > "$AVD/Alpha.ini"
-run_script "$H" --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
-a_log "$OUTFILE" "會清除 Android AVD Alpha 的 .ini" "path= 結尾有斜線：預覽列出 .ini"
-run_script "$H" --apply --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
-a_gone "$AVD/Alpha.ini" "path= 結尾有斜線：實際也刪 .ini"
-a_gone "$AVD/Alpha.avd" "path= 結尾有斜線：資料刪除"
+P="path=$AVD"
+# 要保留的與沒保留的都試：前者會誤刪別名的資料，後者會留下孤兒
+for n in Beta Alpha; do
+    for c in "" "target=android-33\n" "$P/Gam.avd\n" "$P/Gam.avd/../$n.avd\n" "$P/$n.avd/\n" "$P/$n.avd \n" "$P/$n.avd\r\n" \
+        " $P/$n.avd\n" "\0357\0273\0277$P/$n.avd\n" "Path=$AVD/$n.avd\n" "path=\"$AVD/$n.avd\"\n" "path=\n$P/$n.avd\n" \
+        "$P/$n.avd\n$P/Gam.avd\n" "$P/$n.avd\npath.rel=avd/Gam.avd\n" "path.rel=avd/$n.avd\n" \
+        "path=/Volumes/cdmc-not-mounted/$n.avd\npath.rel=avd/$n.avd\n" "$P\n" "$P/$n.AVD\n" "$P/$n.avd\nunknown=1\n" "$P/$n.avd\nx"; do
+        avd_seed; printf '%b' "$c" > "$AVD/$n.ini"
+        odd "$n.ini" "${n}.ini 是「${c}」"
+    done
+    avd_seed; rm -r "$AVD/$n.avd"; odd "$n.ini" "${n} 沒有 .avd"
+    avd_seed; rm "$AVD/$n.avd/config.ini"; odd "$n.avd" "${n}.avd 沒有 config.ini"
+    avd_seed; mv "$AVD/$n.avd" "$SB/real-$n"; ln -s "$SB/real-$n" "$AVD/$n.avd"; odd "$n.avd" "${n}.avd 是 symlink"
+    a_exists "$SB/real-$n/config.ini" "symlink 指到的資料還在"
+    avd_seed; mv "$AVD/$n.ini" "$SB/$n.ini"; ln -s "$SB/$n.ini" "$AVD/$n.ini"; odd "$n.ini" "${n}.ini 是 symlink"
+    avd_seed; chmod 000 "$AVD/$n.ini"; odd "$n.ini" "${n}.ini 讀不到"; chmod 600 "$AVD/$n.ini"
+done
+avd_seed; rm "$AVD/Alpha.ini"; odd Alpha.avd "Alpha 沒有 .ini"
+avd_seed; rm "$AVD/Beta.ini"; before=$(avd_tree); keep_beta --apply
+a_eq "$?" 1 "要保留的沒有 .ini：算找不到這個名稱，exit 1"
+a_eq "$(avd_tree)" "$before" "要保留的沒有 .ini：全部不動"
+avd_seed; ln -s /nonexistent "$AVD/Gone.ini"; odd Gone.ini "多一個斷掉的 symlink"
+avd_seed; printf '%s' "$P/Alpha.avd" > "$AVD/Alpha.ini"; keep_beta --apply
+a_gone "$AVD/Alpha.avd" "只有 path= 一行、結尾沒有換行：算標準格式"
 
 echo "[--keep-simulator 找不到：整類不清，其他類別照跑，exit 1]"
 seed

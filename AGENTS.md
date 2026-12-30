@@ -33,8 +33,8 @@
 - 指定哪一類就只清哪一類（`--basic`／`--caches`／`--projects`／`--simulators`，`--preset` 是固定組合）；都沒指定時只清 basic。
   舊的 `--include-*` 會連 basic 一起清，所以報錯、不當同義。函式前綴對應：`tier_a_` basic、`tier_b_` caches、`tier_c` projects、`tier_d_` simulators。
 - `--keep-simulator` 的任何一個名稱找不到，simulators 整類不清（`keep_simulators_exist`）；有保留清單時只刪認得出名稱、又不在清單上的，
-  不用 `delete all`；AVD 只刪同名 `.ini` 明確指到、又和要保留的資料無關的（`clean_other_avds`），
-  不改成「除了要保留的都刪」：要保留的 `.ini` 可能損壞或指錯，真正的資料會被當成別台刪掉；basic 也不跑 `simctl delete unavailable`。
+  不用 `delete all`；有一台 AVD 不是標準格式（`avd_is_standard`）就完全不刪 AVD，
+  而且要先看完全部才開始刪。不要放寬成去理解 `.ini` 的其他寫法：試過三版，每一版都有寫法會讓要保留的資料被刪；basic 也不跑 `simctl delete unavailable`。
 - simulators 類的 iOS 模擬器與 runtime 只經 `xcrun simctl`，不直接刪 `CoreSimulator/Devices`；
   `simctl list devices` 有 `(Booted)`／`(Booting)`／`(Shutting Down)` 或查詢失敗就整項跳過，不關機。
   CoreSimulator 快取、XCTestDevices 與 simulators 類的 iOS 項目都把 `booted_sim`（`launchd_sim`）與 `xcodebuild` 列為擁有者；
