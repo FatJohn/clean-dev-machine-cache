@@ -14,7 +14,7 @@ H="$SB/h1"; mkdir -p "$H"
 mkout "$SB/out1/cache/discovery"; mkout "$SB/out1/cache/http"; echo cfg > "$SB/out1/config"
 ln -s "$SB/out1" "$H/.kube"
 OUTFILE="$SB/r1.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 a_exists "$SB/out1/cache/discovery/keep" "HOME 外的 kube discovery 保留"
 a_exists "$SB/out1/cache/http/keep" "HOME 外的 kube http 保留"
@@ -27,7 +27,7 @@ H="$SB/h2"; mkdir -p "$H/.kube"
 mkout "$SB/out2/discovery"; mkout "$SB/out2/http"
 ln -s "$SB/out2" "$H/.kube/cache"
 OUTFILE="$SB/r2.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 a_exists "$SB/out2/discovery/keep" "HOME 外的 kube cache/discovery 保留"
 a_exists "$SB/out2/http/keep" "HOME 外的 kube cache/http 保留"
@@ -39,11 +39,11 @@ mkout "$SB/out3/typescript"; mkout "$SB/out3/swift-package-manager"; mkout "$SB/
 mkout "$SB/out3/codex-runtimes/codex-runtime-install-1"; old "$SB/out3/codex-runtimes/codex-runtime-install-1"
 ln -s "$SB/out3" "$H/.cache"
 OUTFILE="$SB/r3.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 a_exists "$SB/out3/typescript/keep" "HOME 外的 TypeScript 快取保留"
 a_exists "$SB/out3/node/corepack/keep" "HOME 外的 Corepack 快取保留（兩層深）"
-a_exists "$SB/out3/codex-runtimes/codex-runtime-install-1/keep" "HOME 外的 codex runtime 暫存保留（A 級）"
+a_exists "$SB/out3/codex-runtimes/codex-runtime-install-1/keep" "HOME 外的 codex runtime 暫存保留（basic）"
 a_log "$OUTFILE" "路徑中間有 symlink（${H}/.cache），為安全起見略過：TypeScript 型別定義快取" "log：.cache symlink 略過 TypeScript"
 a_log "$OUTFILE" "不存在，略過：ESLint 快取" "log：symlink 底下不存在的項目記成不存在"
 if any_real_busy xcode xcodebuild; then
@@ -57,7 +57,7 @@ H="$SB/h4"; mkdir -p "$H/Library"
 mkout "$SB/out4/Xcode/iOS DeviceSupport/old"; old "$SB/out4/Xcode/iOS DeviceSupport/old"
 ln -s "$SB/out4" "$H/Library/Developer"
 OUTFILE="$SB/r4.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 a_exists "$SB/out4/Xcode/iOS DeviceSupport/old/keep" "HOME 外的 iOS DeviceSupport 舊項目保留"
 if real_busy xcode; then
@@ -73,7 +73,7 @@ echo x > "$R/.kube/cache/discovery/f"; echo x > "$R/.cache/typescript/f"
 old "$R/Library/Developer/Xcode/iOS DeviceSupport/old"
 ln -s "$R" "$H"
 OUTFILE="$SB/r5.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 a_gone "$R/.kube/cache/discovery" "kubectl discovery 快取已刪除"
 a_gone "$R/.cache/typescript" "TypeScript 快取已刪除"
@@ -88,7 +88,7 @@ mkdir -p "$E/proj/app/node_modules/m"; echo '{}' > "$E/proj/app/package.json"
 old "$E/proj/app/node_modules/m" "$E/proj/app/node_modules"
 ln -s "$E/sdks" "$H/sdks"; ln -s "$E/proj" "$H/Projects"
 OUTFILE="$SB/r6.txt"
-FR="$H/sdks/flutter" PC="$H/sdks/pub" run_script "$H" --apply --include-caches --projects "$H/Projects/" > "$OUTFILE" 2>&1
+FR="$H/sdks/flutter" PC="$H/sdks/pub" run_script "$H" --apply --preset standard --projects "$H/Projects/" > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 a_cleaned gone "$E/sdks/pub/hosted" "pub cache" flutter_tool dart_analyzer
 a_exists "$E/sdks/pub/global_packages/g" "PUB_CACHE 的 global_packages 保留"
@@ -101,7 +101,7 @@ H="$SB/h7"; FRD="$SB/fr7"; mkdir -p "$H" "$FRD"
 mkflutter_sdk "$SB/out7"; mkdir -p "$SB/out7/bin/cache/x"; echo keep > "$SB/out7/bin/cache/x/keep"
 ln -s "$SB/out7/bin" "$FRD/bin"
 OUTFILE="$SB/r7.txt"
-FR="$FRD" run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+FR="$FRD" run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 a_exists "$SB/out7/bin/cache/x/keep" "FLUTTER_ROOT/bin 指到的外部 bin/cache 保留"
 if any_real_busy flutter_tool dart_analyzer; then

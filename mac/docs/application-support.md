@@ -5,7 +5,7 @@
 
 `~/Library/Application Support` 是各 app 存放**持久資料**的地方：設定、登入狀態、資料庫、下載的模型與 VM 映像。
 它照規範不是快取，所以沒有能整包定期清的東西，`clean-dev-mac.sh` 也不碰；但 Electron app 與瀏覽器常把快取放在這裡，
-逐個 app 判斷後可以清出不少空間。照規範可以刪的快取在隔壁的 `~/Library/Caches`，`clean-dev-mac.sh` 的 B 級處理其中已知的項目。
+逐個 app 判斷後可以清出不少空間。照規範可以刪的快取在隔壁的 `~/Library/Caches`，`clean-dev-mac.sh --caches` 處理其中已知的項目。
 
 ## 先列出大目錄
 

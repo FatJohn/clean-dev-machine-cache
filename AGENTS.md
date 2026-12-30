@@ -30,9 +30,14 @@
   不在起點底下的路徑不查（`/tmp`、`/var` 本身就是 symlink）。傳了起點，起點本身與它上面的 symlink 就不再檢查，
   所以新增清理項目時，只有根目錄先通過這類結構驗證才傳起點；沒有驗證函式的 HOME 底下路徑一律不傳。
 - 擁有者 app 在跑時該項直接跳過（`skip_if_busy`／`owner_running`），不等待、不殺 process。
-- D 級（`--include-simulators`）的 iOS 模擬器與 runtime 只經 `xcrun simctl`，不直接刪 `CoreSimulator/Devices`；
+- 指定哪一類就只清哪一類（`--basic`／`--caches`／`--projects`／`--simulators`，`--preset` 是固定組合）；都沒指定時只清 basic。
+  舊的 `--include-*` 會連 basic 一起清，所以報錯、不當同義。函式前綴對應：`tier_a_` basic、`tier_b_` caches、`tier_c` projects、`tier_d_` simulators。
+- `--keep-simulator` 的任何一個名稱找不到，simulators 整類不清（`keep_simulators_exist`）；有保留清單時只刪認得出名稱、又不在清單上的，
+  不用 `delete all`；有一台 AVD 不是標準格式（`avd_is_standard`）就完全不刪 AVD，
+  而且要先看完全部才開始刪。不要放寬成去理解 `.ini` 的其他寫法：試過三版，每一版都有寫法會讓要保留的資料被刪；basic 也不跑 `simctl delete unavailable`。
+- simulators 類的 iOS 模擬器與 runtime 只經 `xcrun simctl`，不直接刪 `CoreSimulator/Devices`；
   `simctl list devices` 有 `(Booted)`／`(Booting)`／`(Shutting Down)` 或查詢失敗就整項跳過，不關機。
-  CoreSimulator 快取、XCTestDevices 與 D 級的 iOS 項目都把 `booted_sim`（`launchd_sim`）與 `xcodebuild` 列為擁有者；
+  CoreSimulator 快取、XCTestDevices 與 simulators 類的 iOS 項目都把 `booted_sim`（`launchd_sim`）與 `xcodebuild` 列為擁有者；
   DerivedData、Products、`com.apple.dt.Xcode` 與 SwiftPM 快取也把 `xcodebuild` 列為擁有者（Xcode.app 沒開時的 `flutter build ipa`）。
 - Android Studio 快取（`~/Library/Caches/Google/AndroidStudio*`）不分新舊版本，只清各版本的 `caches`／`index`／`tmp`，
   不整個刪版本目錄：同層的 `LocalHistory` 含未 commit 的改動，無法重建。
@@ -48,6 +53,7 @@
   刪數十 GB 要好幾分鐘，使用者會在途中 resume 舊 session，而 resume 沿用同一個編號、不更新目錄 mtime。
 - 判斷「有沒有人在用」時，讀不到不等於沒有：`sessions` 目錄、登記檔、AVD 目錄或 `.ini` 讀不到就整項略過。
 - Android system-images 只刪「同一種裡不是最新、也沒有 AVD 在用」的；有 AVD 讀不出映像就整項略過。
+  排在刪 AVD 之前：順序反過來，預覽說「有 AVD 在用，保留」的映像會在實際執行時被刪。
   沒有 `system.img` 的映像不參與「最新」的比較，也不刪。
 - `DISABLE_TOOL_COMMANDS=true` 時任何外部清理指令都不執行（`pgrep`、`lsof`、`du` 這類唯讀的系統工具照跑），連 `pnpm store path`、`go env` 這類查詢型呼叫也由
   `tools_disabled` 擋掉；`detect_flutter_root` 此時只認明確設定的 `FLUTTER_ROOT`。
@@ -68,7 +74,7 @@
   grep 找到就結束、printf 收到 SIGPIPE（141），整條 pipeline 判成失敗。安全判斷（例如有沒有開機中的模擬器）
   改用 `case "$var" in *X*)` 比對，不經 pipe。
 - `/usr/bin/xcrun` 在 `env -i PATH=/usr/bin:/bin` 下仍然解析得到真實工具，所以一般沙盒靠
-  `DISABLE_TOOL_COMMANDS=true` 保護真實機器；檢查外部指令參數的 t10 改用不含 `/usr/bin` 的 PATH，
+  `DISABLE_TOOL_COMMANDS=true` 保護真實機器；檢查外部指令參數的 t10 與 t19 的 iOS 案例改用不含 `/usr/bin` 的 PATH，
   開跑前確認每個工具都解析到假工具。
 - `/opt/flutter` 是寫死在 `detect_flutter_root` 的候選，位於沙盒外。t10 在它存在時整支 SKIP
   （`OUTSIDE_FLUTTER_CANDIDATES`），每次 `--apply` 前先以相同參數跑 `preflight_flutter`，
@@ -85,7 +91,7 @@
 
 - `shellcheck` 與 `bash -n` 對所有 `*.sh` 都是 0 warning。
 - `bash mac/tests/run.sh` 全綠（SKIP 要說得出原因）。
-- 新增的刪除分支要有測試斷言；會呼叫外部指令的分支要進 t10。
+- 新增的刪除分支要有測試斷言；會呼叫外部指令的分支要進 t10（`--keep-simulator` 的 simctl 呼叫在 t19）。
 - 對每個新斷言做反向注入：暫時弄壞對應的 script 行為，確認測試會 FAIL，再還原。
 - README 與 docs 裡的旗標、環境變數、天數語意都要和 `--help` 一致；行為改變時同一個 commit 一起改文件。
 

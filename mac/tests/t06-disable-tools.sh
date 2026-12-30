@@ -21,7 +21,7 @@ for mode in dry apply; do
     OUTFILE="$SB/$mode.txt"
     env -i HOME="$H" PATH="$SB/fakebin:/usr/bin:/bin" CODE_SIGN_CLONE_BASE="$SB/X" CLAUDE_TMP_DIR="$SB/ct" \
         LOG_DIR="$SB/logs" DISABLE_TOOL_COMMANDS=true \
-        /bin/bash -x "$SCRIPT" ${a[@]+"${a[@]}"} --include-caches --projects "$SB/p" > "$OUTFILE" 2> "$SB/$mode.trace"
+        /bin/bash -x "$SCRIPT" ${a[@]+"${a[@]}"} --preset standard --projects "$SB/p" > "$OUTFILE" 2> "$SB/$mode.trace"
     a_eq "$?" 0 "[$mode] exit 0"
     if [ -s "$SB/calls.log" ]; then fail "[$mode] 呼叫了外部工具：$(tr '\n' ';' < "$SB/calls.log")"; else pass "[$mode] 假工具沒有被呼叫"; fi
     n=$(grep -cE '^\++ (/usr/bin/)?(xcrun|brew|npm|pnpm|go|dotnet|dart|flutter)( |$)|^\++ env .*dart' "$SB/$mode.trace")

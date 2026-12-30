@@ -9,7 +9,7 @@
 #      DISABLE_TOOL_COMMANDS=true，PATH 只有沙盒的假工具目錄與 /usr/bin:/bin。
 #      例外：t10-tool-commands.sh 要測外部指令的呼叫參數，設 DISABLE_TOOL_COMMANDS=false，
 #      改用只含假工具目錄、系統工具 symlink 目錄與 /bin 的 PATH（不含 /usr/bin，因為 /usr/bin/xcrun
-#      是真的），開跑前先斷言每個工具都解析到假工具目錄。
+#      是真的），開跑前先斷言每個工具都解析到假工具目錄。t19-select.sh 測 simctl 參數的案例也一樣。
 #   3. 帶 --apply 時，HOME、FLUTTER_ROOT、PUB_CACHE、CLEAN_PROJECT_DIRS 與每個 --projects 值（相對路徑以 cwd 解析）
 #      必須在沙盒底下，否則中止（sb_guard、sb_guard_projects）。
 #      沙盒外的 HOME（空字串、/ 等拒絕執行的案例）只准用 dry-run 跑。
@@ -195,6 +195,8 @@ sb_guard_projects() {
     cwd="$(pwd -P)"
     [ "$cwd" != / ] || cwd=""
     for a in "$@"; do
+        # --projects 後面接旗標＝沒帶目錄，用 CLEAN_PROJECT_DIRS（由 CPD 另外檢查）
+        case "$a" in -*) want=false ;; esac
         if [ "$want" = true ]; then
             want=false
             dirs=()

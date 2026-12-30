@@ -1,10 +1,10 @@
 #!/bin/bash
-# B 級的 Kotlin／Android 項目：keep_newest_versions 每組前綴只留最新版（.konan），
+# caches 的 Kotlin／Android 項目：keep_newest_versions 每組前綴只留最新版（.konan），
 # 認不出版本的名稱（含 -RC1、-Beta2 這類結尾是數字的預發行版）與 symlink 一律保留；擁有者在跑時跳過。
 # Android Studio 快取不分新舊版本，每個版本都只清 caches／index／tmp（t12 驗），不整個刪舊版本（LocalHistory 無法重建）。
 # Kotlin LSP workspace 索引只清整個目錄 14 天內都沒有更新的，LSP 在跑時整項跳過。
 # Robolectric 只清 ~/.m2 的 android-all 與 android-all-instrumented，其他 artifact 與 symlink 保留；擁有者在跑時跳過。
-# 以及 A 級的只報告項目（AVD、Claude Code／Codex 對話紀錄）不刪任何東西。
+# 以及 basic 的只報告項目（AVD、Claude Code／Codex 對話紀錄）不刪任何東西。
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "$(dirname "$0")/lib.sh"
 sb_init
@@ -41,7 +41,7 @@ setup() {
 echo "[dry-run 不刪]"
 setup
 OUTFILE="$SB/dry.txt"
-run_script "$H" --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "dry-run exit 0"
 a_exists "$K/kotlin-native-prebuilt-macos-aarch64-1.9.23" "dry-run：舊 Kotlin/Native 保留"
 a_exists "$G/AndroidStudio2024.3.2" "dry-run：舊 Android Studio 快取保留"
@@ -61,7 +61,7 @@ a_nolog "$OUTFILE" "Android Studio 快取 舊版本" "dry-run log：Android Stud
 
 echo "[apply]"
 OUTFILE="$SB/apply.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "apply exit 0"
 if any_real_busy gradle_daemon kotlin_daemon android_studio intellij; then
     skip "真實機器上 Gradle／Android Studio 在跑，略過 Kotlin/Native 斷言"
@@ -122,7 +122,7 @@ BG_PIDS="$P1"
 sleep 1
 a_eq "$(pgrep -f 'intellij-''server' | grep -c -x "$P1")" 1 "pgrep -f intellij-server 看得到假 LSP"
 OUTFILE="$SB/apply-lsp.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "[apply lsp] exit 0"
 a_exists "$WS/old" "LSP 在跑：舊 workspace 索引保留"
 a_log "$OUTFILE" "跳過 Kotlin LSP workspace 索引：Kotlin LSP 正在執行" "log：workspace 索引因 LSP 跳過"
@@ -134,7 +134,7 @@ bash -c 'exec -a "java -cp x org.jetbrains.kotlin.daemon.KotlinCompile''Daemon" 
 BG_PIDS="$P2"
 sleep 1
 OUTFILE="$SB/apply-kdaemon.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "[apply kotlin daemon] exit 0"
 a_exists "$K/kotlin-native-prebuilt-macos-aarch64-1.9.23" "Kotlin compile daemon 在跑：舊 Kotlin/Native 保留"
 # 擁有者依序判斷，gradle_daemon 排在前面；真實的 Gradle daemon 在跑時 log 寫的是它，不是假 process
@@ -151,7 +151,7 @@ bash -c 'exec -a "java -cp x org.gradle.launcher.daemon.bootstrap.Gradle''Daemon
 BG_PIDS="$P4"
 sleep 1
 OUTFILE="$SB/apply-gradle.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "[apply gradle daemon] exit 0"
 a_exists "$RL/android-all-instrumented/15-robolectric-13954326-i7" "Gradle daemon 在跑：Robolectric android-all 保留"
 a_log "$OUTFILE" "跳過 Robolectric android-all：Gradle daemon 正在執行" "log：Robolectric 因 Gradle daemon 跳過"
@@ -163,7 +163,7 @@ bash -c 'exec -a "/Applications/Android Studio Pre''view.app/Contents/MacOS/stud
 BG_PIDS="$P3"
 sleep 1
 OUTFILE="$SB/apply-preview.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "[apply preview] exit 0"
 a_exists "$G/AndroidStudioPreview2025.3/caches/x" "Preview 在跑：Android Studio 快取的 caches 不清"
 a_log "$OUTFILE" "跳過 Android Studio 快取 AndroidStudioPreview2025.3：Android Studio 正在執行" "log：Android Studio 快取因 Preview 跳過"
@@ -183,7 +183,7 @@ as_cache() {
     printf '#!/bin/bash\n/usr/bin/pgrep "$@" | grep -qx %s\n' "$P3" > "$SB/fakebin/pgrep"
     chmod +x "$SB/fakebin/pgrep"
     sleep 1
-    run_script "$H" --include-caches 2>&1 | grep "Android Studio 快取 AndroidStudioPreview2025.3" > "$SB/as.txt"
+    run_script "$H" --preset standard 2>&1 | grep "Android Studio 快取 AndroidStudioPreview2025.3" > "$SB/as.txt"
     kill "$P3" 2>/dev/null; wait "$P3" 2>/dev/null; BG_PIDS=""
     rm "$SB/fakebin/pgrep"
 }
@@ -204,7 +204,7 @@ bash -c 'exec -a "/Applications/IntelliJ IDEA CE''.app/Contents/MacOS/idea" slee
 BG_PIDS="$P5"
 sleep 1
 OUTFILE="$SB/apply-idea.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "[apply idea] exit 0"
 a_exists "$RL/android-all-instrumented/15-robolectric-13954326-i7" "IntelliJ 在跑：Robolectric android-all 保留"
 if any_real_busy gradle_daemon android_studio; then
@@ -220,7 +220,7 @@ mkdir -p "$SB/elsewhere/rl/android-all-instrumented/16-robolectric-13921718-i7"
 rm -rf "$RL"
 ln -sfn "$SB/elsewhere/rl" "$RL"
 OUTFILE="$SB/apply-rl-link.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "[apply rl symlink] exit 0"
 if any_real_busy gradle_daemon android_studio intellij; then
     skip "真實機器上 Gradle／Android Studio／IntelliJ 在跑，略過 org/robolectric symlink 斷言"

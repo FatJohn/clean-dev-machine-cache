@@ -4,11 +4,12 @@
 #
 # 開發機上隨時可能有人正在用 Xcode／Chrome／Android Studio，所以每個項目都先確認擁有者 app 沒在跑。
 #
-# 預設只報告（dry-run），加 --apply 才真的刪。分四級：
-#   A 級（預設）            沒有副作用，或只是重建成本
-#   B 級（--include-caches） 套件／瀏覽器／IDE 快取與舊版工具鏈，清了要重新下載或重建
-#   C 級（--projects DIR 或 --include-projects）   專案內久未動過的 build/、.dart_tool 與 node_modules
-#   D 級（--include-simulators） 刪除所有 iOS 模擬器與 Android AVD（含裡面的資料）、無法使用或已過時的模擬器 runtime
+# 預設只報告（dry-run），加 --apply 才真的刪。分四類，指定哪一類就只清哪一類，可以疊加：
+#   basic（--basic，都沒指定時的預設）  沒有副作用，或只是重建成本；函式名稱以 tier_a_ 開頭
+#   caches（--caches）          套件／瀏覽器／IDE 快取與舊版工具鏈，清了要重新下載或重建；tier_b_
+#   projects（--projects [DIR]） 專案內久未動過的 build/、.dart_tool 與 node_modules；run_tier_c
+#   simulators（--simulators）   iOS 模擬器與 Android AVD（含裡面的資料）、無法使用或已過時的模擬器 runtime、
+#                               舊版 Android system-images；tier_d_
 #
 # 忙碌判斷：每個項目宣告自己的「擁有者 app」，該 app 還在跑就逐項跳過，不等待。
 #
@@ -37,7 +38,7 @@ if [ -z "${CODE_SIGN_CLONE_BASE:-}" ]; then
 fi
 CLAUDE_TMP_DIR="${CLAUDE_TMP_DIR:-/private/tmp/claude-$(id -u)}"
 CLAUDE_TMP_DAYS="${CLAUDE_TMP_DAYS:-1}"
-# 專案放哪裡每個人不同，所以沒有預設值；加 --include-projects 才會用到
+# 專案放哪裡每個人不同，所以沒有預設值；加 --projects（不帶目錄）或 --preset full 才會用到
 CLEAN_PROJECT_DIRS="${CLEAN_PROJECT_DIRS:-}"
 
 # true = 不執行任何外部清理指令（simctl、brew、npm、pnpm、go、dotnet、dart pub cache gc），只記錄；
@@ -48,10 +49,13 @@ LARGE_DEV=false
 OUTPUT_FILE=""
 STALE_SET=false
 DRY_RUN=true
-INCLUDE_CACHES=false
-INCLUDE_SIMULATORS=false
-INCLUDE_PROJECTS=false
+DO_BASIC=false
+DO_CACHES=false
+DO_SIMULATORS=false
+DO_PROJECTS=false
+PRESET_FULL=false
 PROJECTS_GIVEN=false
+KEEP_SIMULATORS=""    # --keep-simulator 的名稱，一行一個
 PROJECT_DIRS=""
 STALE_DAYS=30
 
@@ -69,17 +73,25 @@ usage() {
                        會找裡面的專案有沒有用到各版 Gradle 與 NDK
   --output FILE        搭配 --large-dev，把全部結果另存成 TSV（可用 Numbers／Excel 開）；檔案已存在就不執行
   --apply              真的刪除
-  --include-caches     加跑 B 級：套件管理器、瀏覽器與 IDE 快取、舊版工具鏈、
-                       沒有 AVD 在用的舊版 Android system-images
-                       （清了會重新下載或重建索引）
-  --include-simulators 加跑 D 級：刪除所有 iOS 模擬器（xcrun simctl delete all）與 Android AVD，
-                       含模擬器裡的 app 與資料；再刪無法使用或已有更新版本的模擬器 runtime
-  --include-projects   加跑 C 級，目錄取自環境變數 CLEAN_PROJECT_DIRS；
-                       同時有 --projects 時只掃 --projects 指定的
-  --projects DIR       加跑 C 級：在 DIR 底下找久未動過的 build/、.dart_tool 與 node_modules
-                       可重複指定，或用冒號分隔多個目錄
+
+清哪些（指定哪一類就只清哪一類，可以疊加；都沒指定等於 --preset light）：
+  --basic              用過的殘留：瀏覽器簽章副本、Xcode 建置產物、失效的 iOS 模擬器、CLI 舊版本與暫存等
+  --caches             套件管理器、瀏覽器與 IDE 快取、舊版工具鏈（清了會重新下載或重建索引）
+  --simulators         所有 iOS 模擬器與 Android AVD，含裡面的 app 與資料；無法使用或已有更新版本的
+                       模擬器 runtime；沒有 AVD 在用的舊版 Android system-images
+  --keep-simulator NAME
+                       搭配 --simulators，保留這一台，可重複指定。NAME 是 iOS 模擬器的名稱或 UDID，
+                       或 AVD 名稱，要完全相符；任何一個找不到，模擬器這一類就整個不清
+  --projects [DIR]     在 DIR 底下找久未動過的 build/、.dart_tool 與 node_modules
+                       可重複指定，或用冒號分隔多個目錄；不帶 DIR 時用環境變數 CLEAN_PROJECT_DIRS
                        拒絕 ~、/、~ 的上層目錄與 ~/Library 底下；隱藏目錄一律不進去
-  --stale-days N       C 級的門檻天數（預設 30，最小 1）；「超過 N 天」＝ mtime 早於
+  --preset NAME        固定的組合，可以再疊加上面的選項
+                         light     basic
+                         standard  basic＋caches
+                         full      全部，包含刪掉所有模擬器；有設 CLEAN_PROJECT_DIRS 才掃專案
+
+其他：
+  --stale-days N       --projects 的門檻天數（預設 30，最小 1）；「超過 N 天」＝ mtime 早於
                        執行當下往前 N×24 小時
   -h, --help           顯示這段說明
 
@@ -92,12 +104,12 @@ usage() {
   CLAUDE_TMP_DAYS        已結束的 session 的 scratchpad 閒置超過幾天才清（預設 1，範圍 1–99999）；
                          還開著的 session 不論多久都不清
   CLEAN_PROJECT_DIRS     放專案的目錄，冒號分隔多個（沒有預設值）；只有加
-                         --include-projects 才會掃，單獨設定不會多清東西
+                         --projects（不帶目錄）或 --preset full 才會掃，單獨設定不會多清東西
   DISABLE_TOOL_COMMANDS  設為 true 時不執行 simctl／brew／npm／dart pub cache gc 等外部清理指令
-                         （D 級的 iOS 模擬器與 runtime 整項略過）
+                         （--simulators 的 iOS 模擬器與 runtime 整項略過）
                          （pub cache 改用路徑清理），且找 Flutter SDK 時只認 FLUTTER_ROOT
                          （不看 PATH 與預設安裝位置）
-  FLUTTER_ROOT           Flutter SDK 根目錄；B 級會清它的 bin/cache。沒設時從 PATH 上的
+  FLUTTER_ROOT           Flutter SDK 根目錄；--caches 會清它的 bin/cache。沒設時從 PATH 上的
                          flutter 或 ~/development/flutter 等預設位置找。不論哪種來源，
                          都要有 bin/flutter 與 bin/internal、且不是 / 或 ~ 才會清
   PUB_CACHE              pub cache 位置（預設 ~/.pub-cache）；要有 hosted 或
@@ -125,6 +137,12 @@ add_project_dirs() {
     fi
 }
 
+# renamed_flag <舊旗標> <新旗標> <一起清 basic 的寫法>  舊旗標會順便清 basic，新旗標不會，所以不默默當成同義
+renamed_flag() {
+    echo "$1 已改成 $2，而且只清這一類；要和以前一樣連 basic 一起清，用 $3" >&2
+    exit 2
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --large-dev)      LARGE_DEV=true ;;
@@ -132,12 +150,35 @@ while [ $# -gt 0 ]; do
             case "${2:-}" in ''|-*) echo "--output 需要一個檔案路徑" >&2; usage; exit 2 ;; esac
             OUTPUT_FILE="$2"; shift ;;
         --apply)          DRY_RUN=false ;;
-        --include-caches) INCLUDE_CACHES=true ;;
-        --include-simulators) INCLUDE_SIMULATORS=true ;;
-        --include-projects) INCLUDE_PROJECTS=true ;;
+        --basic)          DO_BASIC=true ;;
+        --caches)         DO_CACHES=true ;;
+        --simulators)     DO_SIMULATORS=true ;;
+        --keep-simulator)
+            case "${2:-}" in ''|-*) echo "--keep-simulator 需要一個模擬器名稱" >&2; usage; exit 2 ;; esac
+            KEEP_SIMULATORS="${KEEP_SIMULATORS}$2
+"; shift ;;
         --projects)
-            [ $# -ge 2 ] || { echo "--projects 需要一個目錄參數" >&2; usage; exit 2; }
-            PROJECTS_GIVEN=true; add_project_dirs "$2"; shift ;;
+            DO_PROJECTS=true
+            # 沒有下一個參數、或下一個是旗標，就是沒帶目錄，改用 CLEAN_PROJECT_DIRS
+            if [ $# -ge 2 ]; then
+                case "$2" in
+                    -*) ;;
+                    # 空值多半是變數沒設（--projects "$DIR"）；不報錯就會什麼都沒清卻顯示成功
+                    *) [ -n "${2//:/}" ] || { echo "--projects 的目錄是空的" >&2; exit 2; }
+                       PROJECTS_GIVEN=true; add_project_dirs "$2"; shift ;;
+                esac
+            fi ;;
+        --preset)
+            case "${2:-}" in
+                light)    DO_BASIC=true ;;
+                standard) DO_BASIC=true; DO_CACHES=true ;;
+                full)     DO_BASIC=true; DO_CACHES=true; DO_SIMULATORS=true; PRESET_FULL=true ;;
+                *) echo "--preset 只能是 light、standard 或 full: ${2:-}" >&2; exit 2 ;;
+            esac
+            shift ;;
+        --include-caches)     renamed_flag "$1" --caches "--preset standard" ;;
+        --include-simulators) renamed_flag "$1" --simulators "--basic --simulators" ;;
+        --include-projects)   renamed_flag "$1" "--projects（不帶目錄）" "--basic --projects" ;;
         --stale-days)
             [ $# -ge 2 ] || { echo "--stale-days 需要一個數字參數" >&2; usage; exit 2; }
             is_positive_int "$2" || { echo "--stale-days 必須是正整數（最小 1）: $2" >&2; exit 2; }
@@ -149,16 +190,26 @@ while [ $# -gt 0 ]; do
 done
 
 if [ "$LARGE_DEV" = true ]; then
-    case "${DRY_RUN}${INCLUDE_CACHES}${INCLUDE_SIMULATORS}${INCLUDE_PROJECTS}${PROJECTS_GIVEN}${STALE_SET}" in
+    case "${DRY_RUN}${DO_BASIC}${DO_CACHES}${DO_SIMULATORS}${DO_PROJECTS}${STALE_SET}${KEEP_SIMULATORS}" in
         truefalsefalsefalsefalsefalse) ;;
         *) echo "--large-dev 只能單獨執行（可加 --output）" >&2; exit 2 ;;
     esac
 elif [ -n "$OUTPUT_FILE" ]; then
     echo "--output 只能搭配 --large-dev" >&2; exit 2
 fi
-if [ "$INCLUDE_PROJECTS" = true ] && [ "$PROJECTS_GIVEN" = false ]; then
-    PROJECT_DIRS="$CLEAN_PROJECT_DIRS"
-    [ -n "${PROJECT_DIRS//:/}" ] || { echo "--include-projects 需要先設定環境變數 CLEAN_PROJECT_DIRS（或改用 --projects DIR）" >&2; exit 2; }
+if [ -n "$KEEP_SIMULATORS" ] && [ "$DO_SIMULATORS" = false ]; then
+    echo "--keep-simulator 只能搭配 --simulators 或 --preset full" >&2; exit 2
+fi
+if [ "$PROJECTS_GIVEN" = false ]; then
+    if [ "$DO_PROJECTS" = true ]; then
+        [ -n "${CLEAN_PROJECT_DIRS//:/}" ] || { echo "--projects 沒帶目錄時，需要先設定環境變數 CLEAN_PROJECT_DIRS" >&2; exit 2; }
+    fi
+    if [ "$DO_PROJECTS" = true ] || [ "$PRESET_FULL" = true ]; then
+        PROJECT_DIRS="$CLEAN_PROJECT_DIRS"
+    fi
+fi
+if [ "${DO_BASIC}${DO_CACHES}${DO_SIMULATORS}${DO_PROJECTS}" = falsefalsefalsefalse ]; then
+    DO_BASIC=true
 fi
 is_positive_int "$KEEP_LOGS_DAYS" || { echo "KEEP_LOGS_DAYS 必須是正整數（最小 1）: ${KEEP_LOGS_DAYS}" >&2; exit 2; }
 # 位數上限：天數太大時換算成分鐘會溢位成負數，剛動過的也會被當成閒置
@@ -553,7 +604,7 @@ run_tool() {
 }
 
 # ============================================================
-# A 級：預設就跑
+# basic：--basic，沒指定類別時的預設
 # ============================================================
 
 tier_a_code_sign_clone() {
@@ -586,7 +637,10 @@ tier_a_xcode() {
         || clean purge "$xcache" "Xcode 應用程式快取"
 
     if have xcrun; then
-        if ! skip_if_busy "" "simctl delete unavailable" xcode simulator; then
+        if [ -n "$KEEP_SIMULATORS" ]; then
+            # 要保留的可能正是失效的那一台；沒有要保留的由 simulators 逐台刪
+            log_skip "有 --keep-simulator，略過 simctl delete unavailable"
+        elif ! skip_if_busy "" "simctl delete unavailable" xcode simulator; then
             if [ "$DRY_RUN" = true ]; then
                 log_info "[DRY-RUN] 會執行 \`xcrun simctl delete unavailable\`（刪除已無對應 runtime 的模擬器）"
             elif ! tools_disabled "xcrun simctl delete unavailable"; then
@@ -952,8 +1006,8 @@ EOF
 # 只報告：清了會掉資料或要改設定的大目錄，script 不刪，處理方式見 docs/disk-space-knowledge.md
 tier_a_home_data_report() {
     local d
-    # 有 --include-simulators 時 D 級會清空整個 ~/.android/avd，這裡就不再報告
-    if [ "$INCLUDE_SIMULATORS" != true ]; then
+    # 有 --simulators 時由那一類處理 ~/.android/avd，這裡就不再報告
+    if [ "$DO_SIMULATORS" != true ]; then
         for d in "${HOME}"/.android/avd/*.avd; do
             [ -d "$d" ] && [ ! -L "$d" ] || continue
             log_info "[只報告] Android 模擬器 $(basename "$d" .avd) — $(human "$(dir_kb "$d")")（要縮小用 Device Manager 的 Wipe Data，模擬器內資料會消失）"
@@ -970,7 +1024,7 @@ tier_a_home_data_report() {
 }
 
 run_tier_a() {
-    log_info "=== A 級：沒有副作用或只是重建成本 ==="
+    log_info "=== basic：沒有副作用或只是重建成本 ==="
     tier_a_code_sign_clone
     tier_a_xcode
     tier_a_codex_releases
@@ -982,7 +1036,7 @@ run_tier_a() {
 }
 
 # ============================================================
-# B 級：--include-caches，會重新下載
+# caches：--caches，會重新下載
 # ============================================================
 
 # npm_foreign_owned  印出 ~/.npm 底下第一個不屬於目前使用者的項目（找到一個就停，不掃完整棵樹）；沒有就不印。
@@ -1429,9 +1483,6 @@ tier_b_kotlin_android() {
     local rl="${HOME}/.m2/repository/org/robolectric"
     skip_if_busy "" "Robolectric android-all" gradle_daemon android_studio intellij \
         || clean_robolectric_android_all "$rl"
-
-    skip_if_busy "" "Android system-images 舊版本" android_studio emulator gradle_daemon \
-        || clean_old_system_images "${HOME}/Library/Android/sdk/system-images"
 }
 
 # 來自 Mole（tw93/mole lib/clean/dev.sh）的開發工具快取：全部是下載或建置快取，清了會重新下載或重建，
@@ -1514,7 +1565,7 @@ EOF
 }
 
 run_tier_b() {
-    log_info "=== B 級：套件、瀏覽器與 IDE 快取（會重新下載或重建） ==="
+    log_info "=== caches：套件、瀏覽器與 IDE 快取（會重新下載或重建） ==="
     tier_b_packages
     tier_b_playwright_report
     tier_b_xcode_browsers
@@ -1523,7 +1574,7 @@ run_tier_b() {
 }
 
 # ============================================================
-# D 級：--include-simulators，刪除所有模擬器（含裡面的 app 與資料）
+# simulators：--simulators，刪除模擬器（含裡面的 app 與資料）、runtime 與舊系統映像
 # ============================================================
 
 # simctl_runtime_delete <選項>  `xcrun simctl runtime delete <選項>`；沒有符合的 runtime 時 simctl 回 2 並印
@@ -1548,6 +1599,55 @@ simctl_runtime_delete() {
             log_error "✗ 指令失敗：\`${cmd_text}\`（${desc}），輸出見 ${LOG_FILE}"
         fi
     fi
+}
+
+# keep_simulator <名稱>  在 --keep-simulator 清單裡回 0
+keep_simulator() {
+    case "
+${KEEP_SIMULATORS}" in
+        *"
+$1
+"*) return 0 ;;
+    esac
+    return 1
+}
+
+# ios_devices <simctl list devices 的輸出>  每台印一行「UDID<TAB>名稱」。名稱本身可以有括號（iPad Pro (11-inch)）
+ios_devices() {
+    local line re='^ +(.+) \(([0-9A-Fa-f-]{36})\) \('
+    while IFS= read -r line; do
+        if [[ "$line" =~ $re ]]; then
+            printf '%s\t%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[1]}"
+        fi
+    done <<< "$1"
+}
+
+# keep_simulators_exist  --keep-simulator 的每個名稱都找得到才回 0。打錯字時照刪，會刪到使用者要留的那一台
+keep_simulators_exist() {
+    [ -n "$KEEP_SIMULATORS" ] || return 0
+    local names="" f list keep missing=""
+    if have xcrun && [ "$DISABLE_TOOL_COMMANDS" != true ] && list=$(xcrun simctl list devices 2>>"${LOG_FILE}"); then
+        names="$(ios_devices "$list" | tr '\t' '\n')
+"
+    fi
+    for f in "${HOME}"/.android/avd/*.ini; do
+        [ -e "$f" ] || continue
+        names="${names}$(basename "$f" .ini)
+"
+    done
+    while IFS= read -r keep; do
+        [ -n "$keep" ] || continue
+        case "
+${names}" in
+            *"
+${keep}
+"*) ;;
+            *) missing="${missing:+${missing}、}${keep}" ;;
+        esac
+    done <<< "$KEEP_SIMULATORS"
+    [ -n "$missing" ] || return 0
+    log_error "--keep-simulator 找不到：${missing}。模擬器這一類整個不清；目前有：$(sort -u <<< "$names" | sed '/^$/d' | tr '\n' '|' | sed 's/|$//; s/|/、/g')"
+    return 1
 }
 
 # iOS 模擬器：simctl 管理模擬器狀態，不直接刪 CoreSimulator/Devices 目錄；
@@ -1576,32 +1676,108 @@ tier_d_ios_simulators() {
         log_skip "有開機中的 iOS 模擬器，iOS 模擬器與 runtime 整項略過（先關掉模擬器或等測試跑完）"
         return 0
     fi
-    run_tool "所有 iOS 模擬器（含裡面的 app 與資料）" "$devices" xcrun simctl delete all
+    local udid name found=false
+    if [ -z "$KEEP_SIMULATORS" ]; then
+        while IFS='	' read -r udid name; do
+            [ -z "$udid" ] || log_info "iOS 模擬器：目前有 ${name}（${udid}）"
+        done <<< "$(ios_devices "$list")"
+        run_tool "所有 iOS 模擬器（含裡面的 app 與資料）" "$devices" xcrun simctl delete all
+    else
+        # 逐台用 UDID 刪：只刪清單上認得出來、又沒有要保留的
+        while IFS='	' read -r udid name; do
+            [ -n "$udid" ] || continue
+            if keep_simulator "$name" || keep_simulator "$udid"; then
+                log_info "iOS 模擬器：保留 ${name}（${udid}）"
+                continue
+            fi
+            found=true
+            run_tool "iOS 模擬器 ${name}（含裡面的 app 與資料）" "${devices}/${udid}" xcrun simctl delete "$udid" < /dev/null
+        done <<< "$(ios_devices "$list")"
+        [ "$found" = true ] || log_skip "沒有其他 iOS 模擬器要刪"
+    fi
     simctl_runtime_delete --unusable "無法使用的模擬器 runtime"
     simctl_runtime_delete --outdated "已有更新版本的模擬器 runtime"
 }
 
-# Android AVD：整個 ~/.android/avd 清空（每台模擬器的 .avd 目錄與 .ini，含快照與模擬器內資料）。
-#   system-images 在這一級只報告大小；舊版本由 B 級清（clean_old_system_images）
-tier_d_android_avd() {
-    local avd="${HOME}/.android/avd"
-    skip_if_busy "$avd" "Android AVD" android_studio emulator \
-        || clean empty "$avd" "Android 模擬器 AVD（含快照與模擬器內資料）"
+# avd_is_standard <avd 目錄> <名稱>  資料就在 <名稱>.avd、.ini 也指到它就回 0。
+#   只認 avdmanager 寫出來的格式，每一行逐字比對；刻意不去理解其他寫法（相對路徑、symlink、空白、
+#   大小寫），猜錯就會把要保留的資料當成別台刪掉
+avd_is_standard() {
+    local dir="$1/$2.avd" ini="$1/$2.ini" line has_path=false
+    [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "${dir}/config.ini" ] || return 1
+    [ -f "$ini" ] && [ ! -L "$ini" ] && [ -r "$ini" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            *$'\r'*) return 1 ;;
+            "path=${dir}") has_path=true ;;
+            "path.rel=avd/$2.avd"|avd.ini.encoding=*|target=*) ;;
+            *) return 1 ;;
+        esac
+    done < "$ini"
+    [ "$has_path" = true ]
+}
 
-    local images="${HOME}/Library/Android/sdk/system-images"
-    if [ -d "$images" ]; then
-        log_info "[只報告] Android system-images — $(human "$(dir_kb "$images")") — ${images}（舊版本用 --include-caches 清，其餘手動移除方式見 docs/disk-space-knowledge.md）"
+# clean_other_avds <avd 目錄>  有 --keep-simulator 時刪掉其他 AVD（第一層的 X.avd 與 X.ini）。
+#   資料刪了救不回來，所以先看完每一台，有一台不是標準格式就完全不動，都確認過才開始刪
+clean_other_avds() {
+    local avd="$1" f name odd=false found=false
+    for f in "$avd"/*.avd "$avd"/*.ini; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        name=$(basename "$f")
+        avd_is_standard "$avd" "${name%.*}" && continue
+        odd=true
+        log_warn "Android AVD：${name} 不是標準格式（要有同名的 .avd 與 .ini，.avd 裡有 config.ini，.ini 的 path 指到那個 .avd，而且沒有多餘的內容）"
+    done
+    if [ "$odd" = true ]; then
+        log_warn "無法確定要保留的資料放在哪裡，這次不刪任何 Android AVD；修好或移走上面列的再跑（不帶 --keep-simulator 會連要保留的一起刪）"
+        return 0
     fi
+    for f in "$avd"/*.avd; do
+        [ -d "$f" ] || continue
+        name=$(basename "$f" .avd)
+        if keep_simulator "$name"; then
+            log_info "Android AVD：保留 ${name}"
+            continue
+        fi
+        found=true
+        clean purge "$f" "Android AVD ${name}（含快照與模擬器內資料）"
+        # 資料沒刪掉就留著 .ini，不然 Device Manager 看不到那台，也就沒辦法再處理
+        if [ "$DRY_RUN" = true ] || [ ! -e "$f" ]; then
+            clean purge "${avd}/${name}.ini" "Android AVD ${name} 的 .ini"
+        fi
+    done
+    [ "$found" = true ] || log_skip "沒有其他 Android AVD 要刪"
+}
+
+# Android：舊版 system-images 與 AVD。沒有 --keep-simulator 時整個 ~/.android/avd 清空
+#   （每台模擬器的 .avd 目錄與 .ini，含快照與模擬器內資料）。
+#   system-images 排在 AVD 前面：先刪 AVD 的話，原本有 AVD 在用的映像會變成沒人用而被刪，預覽時卻沒列出來
+tier_d_android() {
+    local images="${HOME}/Library/Android/sdk/system-images"
+    skip_if_busy "" "Android system-images 舊版本" android_studio emulator gradle_daemon \
+        || clean_old_system_images "$images"
+
+    local avd="${HOME}/.android/avd" f
+    skip_if_busy "$avd" "Android AVD" android_studio emulator && return 0
+    if [ -n "$KEEP_SIMULATORS" ]; then
+        clean_other_avds "$avd"
+        return 0
+    fi
+    for f in "$avd"/*.ini; do
+        [ ! -e "$f" ] || log_info "Android AVD：目前有 $(basename "$f" .ini)"
+    done
+    clean empty "$avd" "Android 模擬器 AVD（含快照與模擬器內資料）"
 }
 
 run_tier_d() {
-    log_info "=== D 級：所有模擬器（含裡面的 app 與資料） ==="
+    log_info "=== simulators：模擬器（含裡面的 app 與資料）、runtime 與系統映像 ==="
+    keep_simulators_exist || return 0
     tier_d_ios_simulators
-    tier_d_android_avd
+    tier_d_android
 }
 
 # ============================================================
-# C 級：--projects DIR
+# projects：--projects [DIR]
 # ============================================================
 
 # is_stale <path>  mtime 超過 STALE_DAYS 天回 0
@@ -1672,7 +1848,7 @@ EOF
 }
 
 run_tier_c() {
-    log_info "=== C 級：專案內久未動過的 build/、.dart_tool 與 node_modules ==="
+    log_info "=== projects：專案內久未動過的 build/、.dart_tool 與 node_modules ==="
     # 用 read -a 切冒號：不經過 pathname expansion，--projects "~/p*" 這類參數不會被 glob 展開
     local dirs=() d
     IFS=':' read -r -a dirs <<< "$PROJECT_DIRS"
@@ -1782,13 +1958,13 @@ large_verdict() {
                 *) VERDICT="可刪"; WHY="session 已結束且閒置超過 ${CLAUDE_TMP_DAYS} 天；--apply 會刪" ;;
             esac ;;
         "Gradle 快取")
-            VERDICT="可刪"; WHY="會重新下載或重建；--include-caches --apply 會連同整個 caches 一起刪" ;;
+            VERDICT="可刪"; WHY="會重新下載或重建；--caches --apply 會連同整個 caches 一起刪" ;;
         "Android 系統映像")
             rel="${2#"${HOME}/Library/Android/sdk/system-images/"}"
-            # 可刪與否照 B 級自己的 dry-run 結果，不另寫一套規則
+            # 可刪與否照 --simulators 自己的 dry-run 結果，不另寫一套規則
             case "$LARGE_IMAGES" in
                 *"會清除 Android system-image 舊版本 ${rel} — "*)
-                    VERDICT="可刪"; WHY="不是最新版，也沒有 AVD 在用；--include-caches --apply 會刪"; return 0 ;;
+                    VERDICT="可刪"; WHY="不是最新版，也沒有 AVD 在用；--simulators --apply 會刪（模擬器也會一起刪）"; return 0 ;;
             esac
             case "$LARGE_AVDS" in *" ${rel} "*) VERDICT="保留"; WHY="有 AVD 在用"; return 0 ;; esac
             case "$LARGE_IMAGES" in
@@ -1863,7 +2039,7 @@ report_large_dev() {
     large_image_layers "${sdk}/system-images"
     large_rows "${sdk}/system-images" "Android 系統映像" "${sdk}/system-images"/*/*/*
     large_rows "${sdk}/ndk" "Android NDK" "${sdk}/ndk"/*
-    # A 級不清這兩種位置，標成可刪就是錯的
+    # basic 不清這兩種位置，標成可刪就是錯的
     if [ -L "$CLAUDE_TMP_DIR" ] || unsafe_path "$CLAUDE_TMP_DIR"; then
         log_warn "Claude scratchpad：CLAUDE_TMP_DIR 是 symlink，或是 ~ 與它的上層，沒有檢查：${CLAUDE_TMP_DIR}"
     else
@@ -1908,27 +2084,33 @@ fi
 log_info "開始前磁碟 /：$(free_space)"
 log_blank
 
-run_tier_a
+if [ "$DO_BASIC" = true ]; then
+    run_tier_a
+else
+    log_skip "=== basic：未指定 --basic，略過 ==="
+fi
 log_blank
 
-if [ "$INCLUDE_CACHES" = true ]; then
+if [ "$DO_CACHES" = true ]; then
     run_tier_b
 else
-    log_skip "=== B 級：未指定 --include-caches，略過 ==="
+    log_skip "=== caches：未指定 --caches，略過 ==="
 fi
 log_blank
 
 if [ -n "$PROJECT_DIRS" ]; then
     run_tier_c
+elif [ "$PRESET_FULL" = true ]; then
+    log_skip "=== projects：沒有設定 CLEAN_PROJECT_DIRS，略過 ==="
 else
-    log_skip "=== C 級：未指定 --projects 或 --include-projects，略過 ==="
+    log_skip "=== projects：未指定 --projects，略過 ==="
 fi
 log_blank
 
-if [ "$INCLUDE_SIMULATORS" = true ]; then
+if [ "$DO_SIMULATORS" = true ]; then
     run_tier_d
 else
-    log_skip "=== D 級：未指定 --include-simulators，略過 ==="
+    log_skip "=== simulators：未指定 --simulators，略過 ==="
 fi
 log_blank
 
