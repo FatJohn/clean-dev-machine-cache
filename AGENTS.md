@@ -33,7 +33,8 @@
 - 指定哪一類就只清哪一類（`--basic`／`--caches`／`--projects`／`--simulators`，`--preset` 是固定組合）；都沒指定時只清 basic。
   舊的 `--include-*` 會連 basic 一起清，所以報錯、不當同義。函式前綴對應：`tier_a_` basic、`tier_b_` caches、`tier_c` projects、`tier_d_` simulators。
 - `--keep-simulator` 的任何一個名稱找不到，simulators 整類不清（`keep_simulators_exist`）；有保留清單時只刪認得出名稱、又不在清單上的，
-  不用 `delete all`；要保留的 AVD 找不到現存的資料目錄就整項不刪，比對用 `-ef` 不比字串；basic 也不跑 `simctl delete unavailable`。
+  不用 `delete all`；AVD 只刪同名 `.ini` 明確指到、又和要保留的資料無關的（`clean_other_avds`），
+  不改成「除了要保留的都刪」：要保留的 `.ini` 可能損壞或指錯，真正的資料會被當成別台刪掉；basic 也不跑 `simctl delete unavailable`。
 - simulators 類的 iOS 模擬器與 runtime 只經 `xcrun simctl`，不直接刪 `CoreSimulator/Devices`；
   `simctl list devices` 有 `(Booted)`／`(Booting)`／`(Shutting Down)` 或查詢失敗就整項跳過，不關機。
   CoreSimulator 快取、XCTestDevices 與 simulators 類的 iOS 項目都把 `booted_sim`（`launchd_sim`）與 `xcodebuild` 列為擁有者；
@@ -73,7 +74,7 @@
   grep 找到就結束、printf 收到 SIGPIPE（141），整條 pipeline 判成失敗。安全判斷（例如有沒有開機中的模擬器）
   改用 `case "$var" in *X*)` 比對，不經 pipe。
 - `/usr/bin/xcrun` 在 `env -i PATH=/usr/bin:/bin` 下仍然解析得到真實工具，所以一般沙盒靠
-  `DISABLE_TOOL_COMMANDS=true` 保護真實機器；檢查外部指令參數的 t10 改用不含 `/usr/bin` 的 PATH，
+  `DISABLE_TOOL_COMMANDS=true` 保護真實機器；檢查外部指令參數的 t10 與 t19 的 iOS 案例改用不含 `/usr/bin` 的 PATH，
   開跑前確認每個工具都解析到假工具。
 - `/opt/flutter` 是寫死在 `detect_flutter_root` 的候選，位於沙盒外。t10 在它存在時整支 SKIP
   （`OUTSIDE_FLUTTER_CANDIDATES`），每次 `--apply` 前先以相同參數跑 `preflight_flutter`，
@@ -90,7 +91,7 @@
 
 - `shellcheck` 與 `bash -n` 對所有 `*.sh` 都是 0 warning。
 - `bash mac/tests/run.sh` 全綠（SKIP 要說得出原因）。
-- 新增的刪除分支要有測試斷言；會呼叫外部指令的分支要進 t10。
+- 新增的刪除分支要有測試斷言；會呼叫外部指令的分支要進 t10（`--keep-simulator` 的 simctl 呼叫在 t19）。
 - 對每個新斷言做反向注入：暫時弄壞對應的 script 行為，確認測試會 FAIL，再還原。
 - README 與 docs 裡的旗標、環境變數、天數語意都要和 `--help` 一致；行為改變時同一個 commit 一起改文件。
 

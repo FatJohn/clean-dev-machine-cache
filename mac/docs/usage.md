@@ -328,9 +328,10 @@ DIR 是 `/`、`~`、`~` 的上層目錄（例如 `/Users`），或在 `~/Library
 - 沒有要保留的 iOS 模擬器用 UDID 逐台 `simctl delete`，不用 `delete all`。這時 basic 也不跑
   `simctl delete unavailable`，因為要保留的可能正是失效的那一台。
 - 保留只對這一次有效：下次沒帶 `--keep-simulator` 就不算數，失效的 iOS 模擬器也會被 basic 清掉。
-- AVD 只刪 `~/.android/avd` 第一層的 `.avd` 與 `.ini`，`gradle-managed` 這類其他目錄不動。要保留的 AVD，
-  資料目錄依 `.ini` 的 `path=` 與 `path.rel=` 認；都找不到現存的目錄就整項略過。
-- 沒有要保留的 AVD，資料若在 `~/.android/avd` 以外、是 symlink，或正由要保留的 AVD 使用，就不刪，`.ini` 也留著並記 SKIP。
+- AVD 的資料目錄依 `.ini` 的 `path=` 與 `path.rel=` 認。要保留的 AVD 找不到資料（目錄裡沒有 `config.ini`）時整項略過。
+- 其他 AVD 只刪資料就在 `~/.android/avd/<名稱>.avd`、而且 `<名稱>.ini` 明確指到它的；`.ini` 和資料一起刪。
+  資料在別處、是 symlink、沒有 `.ini` 指到、或正由要保留的 AVD 使用的，資料與 `.ini` 都留著並記 SKIP。
+  `gradle-managed` 這類其他目錄不動。要全部清掉就不帶 `--keep-simulator`。
 
 ## 安全檢查
 
