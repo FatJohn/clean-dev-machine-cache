@@ -2,7 +2,7 @@
 
 開發機上 Xcode、Chrome、Android Studio 隨時可能開著，也沒有「等它閒下來」這種時段。
 所以這支 script 預設**只報告**，加 `--apply` 才刪；每個項目宣告自己的擁有者 app，擁有者在跑就**逐項跳過**，不等待。
-Xcode Archives 一律不碰（要留著做 crash symbolication）；依賴快取要加 `--include-caches` 才清。
+Xcode Archives 一律不碰（要留著做 crash symbolication）；依賴快取要加 `--caches` 才清。
 log 寫在 `~/logs/clean-dev-mac/`。
 
 ## 找出大型開發目錄
@@ -20,9 +20,9 @@ log 寫在 `~/logs/clean-dev-mac/`。
 
 | 種類 | 怎麼判斷 |
 |---|---|
-| Claude scratchpad | 和 A 級同一套規則：session 已結束、閒置超過 `CLAUDE_TMP_DAYS` 天才是可刪 |
-| Gradle 快取 | 都是可刪，會重新下載或重建。B 級一次清整個 `caches`，不分版本 |
-| Android 系統映像 | 和 B 級同一套規則：不是最新版、也沒有 AVD 在用才是可刪 |
+| Claude scratchpad | 和 basic 同一套規則：session 已結束、閒置超過 `CLAUDE_TMP_DAYS` 天才是可刪 |
+| Gradle 快取 | 都是可刪，會重新下載或重建。`--caches` 一次清整個 `caches`，不分版本 |
+| Android 系統映像 | 和 `--simulators` 同一套規則：不是最新版、也沒有 AVD 在用才是可刪 |
 | Gradle 發行版、Android NDK | 在 `CLEAN_PROJECT_DIRS` 的專案設定檔裡找版本號，找到就保留並列出檔案；找不到是自行確認，因為專案可能用工具的預設版本。script 不清這兩種 |
 
 ## 用法
@@ -30,29 +30,35 @@ log 寫在 `~/logs/clean-dev-mac/`。
 以下指令在 `mac/` 目錄執行（在 repo 根目錄就把 `./clean-dev-mac.sh` 換成 `./mac/clean-dev-mac.sh`）：
 
 ```bash
-./clean-dev-mac.sh                     # A 級，只報告
-./clean-dev-mac.sh --include-caches    # A + B 級，只報告
-./clean-dev-mac.sh --projects ~/Projects --stale-days 60   # A + C 級，只報告
-./clean-dev-mac.sh --include-simulators   # A + D 級，只報告
-./clean-dev-mac.sh --apply             # 實際清 A 級
-./clean-dev-mac.sh --apply --include-caches --projects "$HOME/Projects:$HOME/work"
+./clean-dev-mac.sh                     # basic，只報告
+./clean-dev-mac.sh --caches            # 只有 caches，只報告
+./clean-dev-mac.sh --preset standard   # basic＋caches，只報告
+./clean-dev-mac.sh --projects ~/Projects --stale-days 60   # 只有 projects，只報告
+./clean-dev-mac.sh --simulators --keep-simulator "iPhone 17e"   # 只有 simulators，保留一台，只報告
+./clean-dev-mac.sh --apply             # 實際清 basic
+./clean-dev-mac.sh --apply --preset standard --projects "$HOME/Projects:$HOME/work"
 ```
 
 | 旗標 | 作用 |
 |---|---|
 | `--apply` | 真的刪除；沒有這個旗標時只報告 |
-| `--include-caches` | 加跑 B 級 |
-| `--include-simulators` | 加跑 D 級：刪除所有 iOS 模擬器與 Android AVD（含裡面的 app 與資料）、無法使用或已過時的模擬器 runtime |
-| `--include-projects` | 加跑 C 級，目錄取自 `CLEAN_PROJECT_DIRS`；沒設就以 exit code 2 結束。同時有 `--projects` 時只掃 `--projects` 指定的 |
-| `--projects DIR` | 加跑 C 級；可重複指定，或用冒號分隔多個目錄。DIR 不做 glob 展開；`~`、`/`、`~` 的上層目錄與 `~/Library` 底下會被拒絕（見 C 級） |
-| `--stale-days N` | C 級的門檻天數（預設 30，最小 1）；天數語意見[天數怎麼算](#天數怎麼算) |
+| `--basic` | 清 basic。沒有指定任何類別或組合時的預設 |
+| `--caches` | 清 caches |
+| `--simulators` | 清 simulators：所有 iOS 模擬器與 Android AVD（含裡面的 app 與資料）、無法使用或已過時的模擬器 runtime、舊版 Android system-images |
+| `--keep-simulator NAME` | 搭配 `--simulators` 或 `--preset full`，保留這一台；可重複指定，見[挑要保留的模擬器](#挑要保留的模擬器) |
+| `--projects [DIR]` | 清 projects；可重複指定，或用冒號分隔多個目錄。不帶 DIR 時用 `CLEAN_PROJECT_DIRS`，沒設就以 exit code 2 結束；有任何一個 `--projects DIR` 時只掃指定的。DIR 不做 glob 展開；`~`、`/`、`~` 的上層目錄與 `~/Library` 底下會被拒絕（見 projects 類） |
+| `--preset NAME` | 固定的組合，見[組合](#組合)；可以再疊加上面的旗標 |
+| `--stale-days N` | projects 的門檻天數（預設 30，最小 1）；天數語意見[天數怎麼算](#天數怎麼算) |
 | `--large-dev` | 單獨執行，只列不刪，見[找出大型開發目錄](#找出大型開發目錄) |
 | `--output FILE` | 搭配 `--large-dev`，把全部結果另存成 TSV |
 | `-h`, `--help` | 顯示說明 |
 
+舊旗標 `--include-caches`、`--include-simulators`、`--include-projects` 會以 exit code 2 結束並印出新寫法：
+舊的會連 basic 一起清，新的只清指定的類別，所以不默默當成同一件事。
+
 未知參數、`--stale-days` 或 `KEEP_LOGS_DAYS` 不是 1 以上的整數、`HOME` 是空的／`/`／不存在的目錄時，
 以 exit code 2 結束，什麼都不刪。任何一項清除失敗（包括「只刪超過 N 天的項目」這類部分清除）或
-`--projects` 指到被拒絕的目錄，會記 ERROR 並繼續跑其他項目，最後以 exit code 1 結束。
+`--projects` 指到被拒絕的目錄、`--keep-simulator` 的名稱找不到，會記 ERROR 並繼續跑其他項目，最後以 exit code 1 結束。
 
 | 環境變數 | 預設 | 作用 |
 |---|---|---|
@@ -61,19 +67,31 @@ log 寫在 `~/logs/clean-dev-mac/`。
 | `CODE_SIGN_CLONE_BASE` | `$(dirname $(getconf DARWIN_USER_TEMP_DIR))/X` | Chrome／Edge code_sign_clone 的上層目錄 |
 | `CLAUDE_TMP_DIR` | `/private/tmp/claude-<UID>` | Claude Code 暫存目錄 |
 | `CLAUDE_TMP_DAYS` | 1 | 已結束的 Claude Code session 的 scratchpad 閒置超過幾天才清，範圍 1–99999；還開著的不論多久都不清 |
-| `CLEAN_PROJECT_DIRS` | 未設 | 放專案的目錄，冒號分隔多個；加 `--include-projects` 才會掃，單獨設定不會多清東西。`--large-dev` 也用它找專案用到的 Gradle 與 NDK 版本。拒絕規則與 `--projects` 相同 |
-| `DISABLE_TOOL_COMMANDS` | false | 設為 `true` 時不執行 simctl、brew、npm、pnpm、go、dotnet、`dart pub cache gc` 等外部指令（連 `pnpm store path`、`go env`、`simctl list devices` 這種只查詢的也不跑），log 記「略過（DISABLE_TOOL_COMMANDS）」；D 級的 iOS 模擬器與 runtime 整項略過（不改成直接刪目錄）；pub cache 改走路徑清理，log 記「DISABLE_TOOL_COMMANDS=true，不執行 dart pub cache gc，改用路徑清理」；找 Flutter SDK 時也只認 `FLUTTER_ROOT`，不看 PATH 與預設安裝位置 |
-| `FLUTTER_ROOT` | 未設 | Flutter SDK 根目錄，B 級會清它的 `bin/cache`。沒設時依序找 PATH 上的 `flutter`、`~/development/flutter`、`~/flutter`、`~/sdk/flutter`、`/opt/flutter`。有設就只用它，驗證不過就不清、也不改找別的位置 |
-| `PUB_CACHE` | `~/.pub-cache` | pub cache 位置；要通過驗證才清（見 B 級說明） |
+| `CLEAN_PROJECT_DIRS` | 未設 | 放專案的目錄，冒號分隔多個；加 `--projects`（不帶目錄）或 `--preset full` 才會掃，單獨設定不會多清東西。`--large-dev` 也用它找專案用到的 Gradle 與 NDK 版本。拒絕規則與 `--projects` 相同 |
+| `DISABLE_TOOL_COMMANDS` | false | 設為 `true` 時不執行 simctl、brew、npm、pnpm、go、dotnet、`dart pub cache gc` 等外部指令（連 `pnpm store path`、`go env`、`simctl list devices` 這種只查詢的也不跑），log 記「略過（DISABLE_TOOL_COMMANDS）」；`--simulators` 的 iOS 模擬器與 runtime 整項略過（不改成直接刪目錄）；pub cache 改走路徑清理，log 記「DISABLE_TOOL_COMMANDS=true，不執行 dart pub cache gc，改用路徑清理」；找 Flutter SDK 時也只認 `FLUTTER_ROOT`，不看 PATH 與預設安裝位置 |
+| `FLUTTER_ROOT` | 未設 | Flutter SDK 根目錄，`--caches` 會清它的 `bin/cache`。沒設時依序找 PATH 上的 `flutter`、`~/development/flutter`、`~/flutter`、`~/sdk/flutter`、`/opt/flutter`。有設就只用它，驗證不過就不清、也不改找別的位置 |
+| `PUB_CACHE` | `~/.pub-cache` | pub cache 位置；要通過驗證才清（見 caches 類說明） |
 
 輸出開頭與結尾都會印 `df -h /` 的可用空間，最後印「可釋放」（dry-run）或「已釋放」（`--apply`）總量。
-dry-run 的總量是估計值：B 級用官方指令清的項目以目前目錄大小計，是上限（例如 `pnpm store prune`
-只刪沒被引用的套件）；Homebrew 的量另外印出，不計入總量；D 級的模擬器 runtime 大小由 simctl 決定，也不計入；
+dry-run 的總量是估計值：caches 用官方指令清的項目以目前目錄大小計，是上限（例如 `pnpm store prune`
+只刪沒被引用的套件）；Homebrew 的量另外印出，不計入總量；模擬器 runtime 大小由 simctl 決定，也不計入；
 code_sign_clone 與瀏覽器本體共用空間，`du` 量到的大小不是實際占用，所以不印大小，也不計入。
 
-## 四個等級
+## 四個類別
 
-### A 級：預設就跑，沒有副作用或只是重建成本
+指定哪一類就只清哪一類，可以疊加；都沒指定時只清 basic。
+
+### 組合
+
+| `--preset` | 清哪些類別 | 適合 |
+|---|---|---|
+| `light` | basic | 排程，和不加旗標相同 |
+| `standard` | basic、caches | 平常清理 |
+| `full` | basic、caches、projects、simulators | 想清到最乾淨。**會刪掉所有模擬器**（可用 `--keep-simulator` 保留）；沒設 `CLEAN_PROJECT_DIRS`、也沒帶 `--projects DIR` 時，projects 略過 |
+
+常用的其他組合直接疊旗標，寫成 shell alias 即可。
+
+### basic：`--basic`，沒有副作用或只是重建成本
 
 | 項目 | 路徑 | 做法 | 擁有者 app |
 |---|---|---|---|
@@ -93,7 +111,7 @@ code_sign_clone 與瀏覽器本體共用空間，`du` 量到的大小不是實�
 | XCTestDevices | `~/Library/Developer/XCTestDevices` | 清空內容（平行測試複製出來的模擬器） | Xcode、Simulator、開機中的模擬器、xcodebuild |
 | Interface Builder 快取 | `~/Library/Developer/Xcode/UserData/IB Support` | 整個刪除 | Xcode |
 | 開發工具 log | `~/Library/Logs/JetBrains`、`~/.config/gcloud/logs`、`~/.azure/logs` | 清空內容（只動 log 目錄，設定與憑證不碰） | — |
-| Android 模擬器（AVD） | `~/.android/avd/*.avd` | **只報告**每台的大小，不清；有 `--include-simulators` 時改由 D 級清空，這裡不報告 | — |
+| Android 模擬器（AVD） | `~/.android/avd/*.avd` | **只報告**每台的大小，不清；有 `--simulators` 時改由 simulators 處理，這裡不報告 | — |
 | Claude Code 對話紀錄 | `~/.claude/projects` | **只報告**大小，不清 | — |
 | Codex 對話紀錄 | `~/.codex/sessions` | **只報告**大小，不清 | — |
 
@@ -133,11 +151,11 @@ code_sign_clone 與瀏覽器本體共用空間，`du` 量到的大小不是實�
   這裡不檢查所屬：用另一個 `CLAUDE_CONFIG_DIR` 開著、閒置超過 7 天的 session，工具輸出會被刪。
 - `CLAUDE_TMP_DIR` 是 `~` 或 `~` 的上層時，兩種暫存都拒絕清理並以錯誤結束。
 - **只報告的三項**清了會掉資料或要改設定，所以只印大小：AVD 要縮小用 Android Studio Device Manager 的
-  「Wipe Data」（模擬器內資料會消失），整個不要了用 D 級（`--include-simulators`）全部清空；Claude Code 對話紀錄由 `~/.claude/settings.json` 的 `cleanupPeriodDays`
+  「Wipe Data」（模擬器內資料會消失），整個不要了用 `--simulators` 清；Claude Code 對話紀錄由 `~/.claude/settings.json` 的 `cleanupPeriodDays`
   控制保留天數（預設 30）；Codex 對話紀錄依年／月分目錄，要清就手動刪舊的。
   細節見 [disk-space-knowledge.md 的〈AI 工具〉](disk-space-knowledge.md#ai-工具)。
 
-### B 級：`--include-caches`，清了會重新下載
+### caches：`--caches`，清了會重新下載
 
 npm、pnpm、Go、.NET 用官方指令；pub cache 有 `dart` 時用官方的 `dart pub cache gc`；其餘直接刪路徑
 （理由見表下說明）。同一個路徑只清一次。
@@ -165,7 +183,6 @@ npm、pnpm、Go、.NET 用官方指令；pub cache 有 `dart` 時用官方的 `d
 | Kotlin/Native 舊版本 | `~/.konan/kotlin-native-prebuilt-*` 每組只保留版本最新的一個，其餘刪除（見表下說明） | 各版本目錄 | Android Studio、Gradle daemon、Kotlin compile daemon、IntelliJ IDEA |
 | Kotlin LSP workspace 索引 | 刪除 `~/Library/Caches/JetBrains/IntelliJServer/workspaces` 下整個目錄超過 14 天沒有更新的項目 | 同左 | Kotlin LSP |
 | Robolectric android-all | 刪除 `~/.m2/repository/org/robolectric` 下的 `android-all` 與 `android-all-instrumented`（見表下說明） | 各 artifact 目錄 | Android Studio、Gradle daemon、IntelliJ IDEA |
-| Android system-images 舊版本 | `~/Library/Android/sdk/system-images` 每種只保留版本最新的一個與 AVD 在用的，其餘刪除（見表下說明） | 各映像目錄 | Android Studio、Android emulator、Gradle daemon |
 | Playwright | **只報告**，不清 | `~/Library/Caches/ms-playwright*` | — |
 | 其他開發工具快取 | 刪除下方清單的路徑（都在 `~` 底下） | 同左 | — |
 | Android SDK／build 快取 | 刪除 `~/.android/cache`、`~/.android/build-cache` | 同左 | Android Studio、IntelliJ IDEA、Gradle daemon、Kotlin compile daemon、Android emulator |
@@ -222,19 +239,13 @@ npm、pnpm、Go、.NET 用官方指令；pub cache 有 `dart` 時用官方的 `d
   結尾不是純數字版本的名稱（`2.1.0-RC`、`.konan/dependencies`），以及組名裡還有 `N.N` 的預發行版
   （`2.1.0-RC1`、`2.0.20-Beta2`、`2.2.0-dev-1234`，結尾的數字不是版本）一律保留並記「無法辨識版本」。
   專案若釘在被刪的舊版 Kotlin，下次 build 會重新下載該版（每版約 1 GB）。
-- **Android system-images** 依種類（`<tag>/<abi>`，例如 `google_apis/arm64-v8a`）分組，每組只保留版本最新的一個。
-  下列一律保留：有 AVD 在用的（看每個 AVD `config.ini` 的 `image.sysdir.1`，含 Gradle managed device 與 `.ini` 指到別處的 AVD）、
-  名稱不是純數字版本的（`android-37.2-beta3`）、沒有 `system.img` 的（安裝不完整，也不算最新版）。
-  AVD 從 `~/.android/avd` 與 `ANDROID_AVD_HOME`、`ANDROID_USER_HOME`、`ANDROID_EMULATOR_HOME`、`ANDROID_SDK_HOME`、
-  `ANDROID_PREFS_ROOT` 指到的位置找；這些位置讀不到（例如外接碟沒掛載），或任何一個 AVD 讀不出用哪個映像，就整項略過。
-  專案的測試腳本若指定舊版，下次跑會重新下載該版（下載約 1.5 GB，解開後 2–8 GB）。
 - **Kotlin LSP workspace 索引**是 `kotlin-lsp` 為每個開過的專案建的索引（每份約 200 MB），判斷依據是
   目錄裡所有檔案與子目錄的 mtime：任何一個在 14 天內改過就保留（LSP 只改深層的檔案，第一層目錄的 mtime
   不會跟著變）；LSP 在跑時整項跳過。刪掉的專案下次打開會重建索引。
 - **Robolectric android-all** 是 Robolectric 依測試的 Android SDK 版本下載的 Android framework jar
   （`android-all-instrumented` 或 `android-all`，依 Robolectric 版本而定；每個 SDK 版本約 100–200 MB），
   下次跑 Robolectric 測試時重新下載，每個 SDK 版本都刪。設了 `robolectric.offline=true`、
-  jar 是手動放進來的環境，清掉後測試跑不起來，不要對它跑 B 級。用 `mvn test` 跑 Robolectric 時沒有對應的擁有者，
+  jar 是手動放進來的環境，清掉後測試跑不起來，不要對它跑 `--caches`。用 `mvn test` 跑 Robolectric 時沒有對應的擁有者，
   清之前先確認沒有 Maven 測試在跑。只刪這兩個 artifact；`~/.m2/repository` 的其他套件可能是
   `mvn install`／`publishToMavenLocal` 裝進來、只存在本機的套件，不碰。
 - **Playwright** 只列出各目錄大小，以及同一瀏覽器有多個 revision 時較舊的那幾個。
@@ -242,24 +253,24 @@ npm、pnpm、Go、.NET 用官方指令；pub cache 有 `dart` 時用官方的 `d
   `npx playwright install` 才能恢復，所以留給人手動處理，
   步驟見 [disk-space-knowledge.md 的 Playwright 一節](disk-space-knowledge.md#playwright)。
 
-### C 級：`--projects DIR` 或 `--include-projects`，專案內久未動過的產物
+### projects：`--projects [DIR]`，專案內久未動過的產物
 
-每個人放專案的位置不同，script 沒有預設目錄。只跑一次就用 `--projects`；固定的位置寫進 `~/.zshrc`，之後加
-`--include-projects` 就好：
+每個人放專案的位置不同，script 沒有預設目錄。只跑一次就用 `--projects DIR`；固定的位置寫進 `~/.zshrc`，之後加
+不帶目錄的 `--projects` 就好：
 
 ```bash
 export CLEAN_PROJECT_DIRS="$HOME/work:$HOME/side-projects"   # 換成你的目錄
-./clean-dev-mac.sh --include-projects
+./clean-dev-mac.sh --projects
 ```
 
-launchd 與 cron 不讀 `~/.zshrc`，排程要用時把變數寫進排程設定，或直接用 `--projects`。
+launchd 與 cron 不讀 `~/.zshrc`，排程要用時把變數寫進排程設定，或直接用 `--projects DIR`。
 
 在每個 DIR 底下用 `find -maxdepth 4` 找專案，並跳過（prune）DIR 底下所有隱藏目錄（`.git`、`.cursor`、
 `.npm` 等以 `.` 開頭的）以及 `node_modules`、`build`、`Pods`，避免往深處爬、也避免把編輯器外掛或 npx 快取
 裡的 `node_modules` 當成專案產物。DIR 本身是隱藏目錄時照樣掃，只是不進它底下的隱藏目錄。
 
 DIR 是 `/`、`~`、`~` 的上層目錄（例如 `/Users`），或在 `~/Library` 底下時，拒絕掃描這個 DIR：記 ERROR
-並提示改指定實際放專案的資料夾，其他等級與其他 DIR 照跑，最後 exit code 1。比對時會先正規化
+並提示改指定實際放專案的資料夾，其他類別與其他 DIR 照跑，最後 exit code 1。比對時會先正規化
 （去掉結尾 `/`、`//`、`/.`，並解析 symlink）。`--projects` 的參數不做 glob 展開，`"~/p*"` 會被當成字面上的
 目錄名稱。
 
@@ -272,10 +283,10 @@ DIR 是 `/`、`~`、`~` 的上層目錄（例如 `/Users`），或在 `~/Library
 `.dart_tool` 清掉後 `flutter run`／`flutter pub get` 會重建。`.dart_tool` 是直接檢查專案目錄下的這個名稱，
 不違反「不進隱藏目錄」：掃描時仍不往隱藏目錄裡找專案。
 
-### D 級：`--include-simulators`，所有模擬器（含裡面的 app 與資料）
+### simulators：`--simulators`，模擬器（含裡面的 app 與資料）、runtime 與舊系統映像
 
-測試用的模擬器全部刪掉，要用時再建。清掉的是模擬器本身與裡面的 app、登入狀態、測試資料，
-所以另外用旗標開啟，不併進 A、B 級。
+測試用的模擬器全部刪掉，要用時再建；想留幾台就用 `--keep-simulator` 指定。清掉的是模擬器本身與裡面的 app、登入狀態、測試資料，
+所以要明確指定，不包含在 `light`、`standard` 裡。
 
 | 項目 | 做法 | 擁有者 app |
 |---|---|---|
@@ -283,7 +294,7 @@ DIR 是 `/`、`~`、`~` 的上層目錄（例如 `/Users`），或在 `~/Library
 | 無法使用的模擬器 runtime | `xcrun simctl runtime delete --unusable` | Xcode、Simulator、開機中的模擬器、xcodebuild |
 | 已有更新版本的模擬器 runtime | `xcrun simctl runtime delete --outdated`（同一個 runtime 識別碼已有更新版本的舊版） | Xcode、Simulator、開機中的模擬器、xcodebuild |
 | 所有 Android AVD | 清空 `~/.android/avd`（每台的 `.avd` 目錄與 `.ini`，含快照） | Android Studio、Android emulator |
-| Android system-images | **只報告** `~/Library/Android/sdk/system-images` 的大小 | — |
+| Android system-images 舊版本 | `~/Library/Android/sdk/system-images` 每種只保留版本最新的一個與 AVD 在用的，其餘刪除（見下方說明） | Android Studio、Android emulator、Gradle daemon |
 
 - iOS 三項由 simctl 執行，不直接刪 `CoreSimulator/Devices` 目錄：模擬器狀態由 CoreSimulator 管，
   直接刪會讓它的裝置清單與目錄對不上。先跑 `xcrun simctl list devices`，有 `(Booted)`、`(Booting)`、`(Shutting Down)` 的模擬器
@@ -293,9 +304,31 @@ DIR 是 `/`、`~`、`~` 的上層目錄（例如 `/Users`），或在 `~/Library
   SKIP，不算失敗。其他失敗記 ERROR，最後 exit code 1。
 - 仍可使用、也沒有更新版本的 runtime 不刪：要測哪些 iOS 版本由人決定，手動步驟見
   [disk-space-knowledge.md 的 Xcode／iOS 一節](disk-space-knowledge.md#xcodeios)。
-- system-images 在這一級只報告大小；舊版本由 B 級清，其餘用 `sdkmanager --uninstall` 手動移除，
-  步驟見 [disk-space-knowledge.md 的 Android 一節](disk-space-knowledge.md#android)。
+- **Android system-images** 依種類（`<tag>/<abi>`，例如 `google_apis/arm64-v8a`）分組，每組只保留版本最新的一個。
+  下列一律保留：有 AVD 在用的（看每個 AVD `config.ini` 的 `image.sysdir.1`，含 Gradle managed device 與 `.ini` 指到別處的 AVD）、
+  名稱不是純數字版本的（`android-37.2-beta3`）、沒有 `system.img` 的（安裝不完整，也不算最新版）。
+  AVD 從 `~/.android/avd` 與 `ANDROID_AVD_HOME`、`ANDROID_USER_HOME`、`ANDROID_EMULATOR_HOME`、`ANDROID_SDK_HOME`、
+  `ANDROID_PREFS_ROOT` 指到的位置找；這些位置讀不到（例如外接碟沒掛載），或任何一個 AVD 讀不出用哪個映像，就整項略過。
+  專案的測試腳本若指定舊版，下次跑會重新下載該版（下載約 1.5 GB，解開後 2–8 GB）。
+  system-images 先於 AVD 處理，「在用」以刪除之前的 AVD 為準：同一次被刪的 AVD 用的舊映像會留到下一次執行才刪，
+  這樣預覽列的和實際刪的一致。要保留的其餘映像用 `sdkmanager --uninstall` 手動移除，步驟見 [disk-space-knowledge.md 的 Android 一節](disk-space-knowledge.md#android)。
 - 刪掉後要在 Xcode「Devices and Simulators」或 Android Studio Device Manager 重建模擬器。
+
+#### 挑要保留的模擬器
+
+```bash
+./clean-dev-mac.sh --simulators                      # 先看每一台的名稱
+./clean-dev-mac.sh --simulators --keep-simulator "iPhone 17e" --keep-simulator Pixel_9
+```
+
+- 名稱是 iOS 模擬器的名稱或 UDID，或 AVD 名稱（`emulator -list-avds` 印的那個，不是 Device Manager 顯示的標題）。
+  要完全相符，大小寫也算；同名的 iOS 模擬器全部保留，只留其中一台就用 UDID。
+- 任何一個名稱找不到，記 ERROR 並列出目前有的名稱，模擬器這一類整個不清（包括 runtime 與系統映像），其他類別照跑：
+  打錯字時照刪，會刪到你要留的那一台。列不出 iOS 模擬器時（`simctl` 失敗）iOS 的名稱也算找不到。
+- 沒有要保留的 iOS 模擬器用 UDID 逐台 `simctl delete`，不用 `delete all`。這時 basic 也不跑
+  `simctl delete unavailable`，因為要保留的可能正是失效的那一台。
+- AVD 只刪 `~/.android/avd` 第一層的 `.avd` 與 `.ini`，`gradle-managed` 這類其他目錄不動。要保留的 AVD，
+  資料目錄依 `.ini` 的 `path=` 認；讀不出來就整項略過。
 
 ## 安全檢查
 
@@ -327,18 +360,18 @@ dry-run 也照樣判斷，會印出「會跳過 X：Y 正在執行」並附上�
 
 | 擁有者 | 判斷方式 | 影響的項目 |
 |---|---|---|
-| Xcode | `pgrep -x Xcode` | DerivedData、Products、Xcode 應用程式快取、simctl、CoreSimulator logs、CoreSimulator 快取、XCTestDevices、Interface Builder 快取、SwiftPM（兩個位置）、各平台 DeviceSupport、D 級的 iOS 模擬器與 runtime |
-| Simulator | `pgrep -x Simulator` | simctl、CoreSimulator logs、CoreSimulator 快取、XCTestDevices、D 級的 iOS 模擬器與 runtime |
-| 開機中的模擬器 | `pgrep -x launchd_sim`（每台開機中的模擬器各有一個，含 headless 與平行測試的 clone） | CoreSimulator 快取、XCTestDevices、D 級的 iOS 模擬器與 runtime |
-| xcodebuild | `pgrep -x xcodebuild`（Xcode.app 沒開時，終端機的 `flutter build ipa`、`xcodebuild archive` 也會有） | DerivedData、Products、Xcode 應用程式快取、CoreSimulator 快取、XCTestDevices、SwiftPM（兩個位置）、D 級的 iOS 模擬器與 runtime |
+| Xcode | `pgrep -x Xcode` | DerivedData、Products、Xcode 應用程式快取、simctl、CoreSimulator logs、CoreSimulator 快取、XCTestDevices、Interface Builder 快取、SwiftPM（兩個位置）、各平台 DeviceSupport、simulators 類的 iOS 模擬器與 runtime |
+| Simulator | `pgrep -x Simulator` | simctl、CoreSimulator logs、CoreSimulator 快取、XCTestDevices、simulators 類的 iOS 模擬器與 runtime |
+| 開機中的模擬器 | `pgrep -x launchd_sim`（每台開機中的模擬器各有一個，含 headless 與平行測試的 clone） | CoreSimulator 快取、XCTestDevices、simulators 類的 iOS 模擬器與 runtime |
+| xcodebuild | `pgrep -x xcodebuild`（Xcode.app 沒開時，終端機的 `flutter build ipa`、`xcodebuild archive` 也會有） | DerivedData、Products、Xcode 應用程式快取、CoreSimulator 快取、XCTestDevices、SwiftPM（兩個位置）、simulators 類的 iOS 模擬器與 runtime |
 | Google Chrome | `pgrep -x "Google Chrome"` | Chrome code_sign_clone、Chrome 快取 |
 | Microsoft Edge | `pgrep -x "Microsoft Edge"` | Edge code_sign_clone、Edge 快取 |
 | Cursor | `pgrep -x Cursor` | Cursor 快取 |
-| Android Studio | `pgrep -f '^[^=]*Android Studio[^/]*\.app\|com\.intellij\.updater\.Runner .*Android Studio[^/]*\.app'`（含 Preview、更新程式，也含用它內建 Java 跑的 process；只在環境變數裡提到路徑的不算） | Gradle caches／daemon／.tmp、Kotlin/Native 舊版本、Robolectric android-all、Android SDK／build 快取、Android system-images 舊版本、Android Studio 快取、D 級的 AVD |
+| Android Studio | `pgrep -f '^[^=]*Android Studio[^/]*\.app\|com\.intellij\.updater\.Runner .*Android Studio[^/]*\.app'`（含 Preview、更新程式，也含用它內建 Java 跑的 process；只在環境變數裡提到路徑的不算） | Gradle caches／daemon／.tmp、Kotlin/Native 舊版本、Robolectric android-all、Android SDK／build 快取、Android system-images 舊版本、Android Studio 快取、simulators 類的 AVD |
 | Gradle daemon | `pgrep -f GradleDaemon` | Gradle caches／daemon／.tmp、Kotlin/Native 舊版本、Robolectric android-all、Android SDK／build 快取、Android system-images 舊版本 |
 | Kotlin compile daemon | `pgrep -f KotlinCompileDaemon` | Gradle caches／daemon／.tmp、Kotlin/Native 舊版本、Android SDK／build 快取 |
 | IntelliJ IDEA | `pgrep -f 'IntelliJ IDEA[^/]*\.app'` | Gradle caches／daemon／.tmp、Kotlin/Native 舊版本、Robolectric android-all、Android SDK／build 快取 |
-| Android emulator | `pgrep -f qemu-system` | Gradle caches／daemon／.tmp、Android SDK／build 快取、Android system-images 舊版本、D 級的 AVD |
+| Android emulator | `pgrep -f qemu-system` | Gradle caches／daemon／.tmp、Android SDK／build 快取、Android system-images 舊版本、simulators 類的 AVD |
 | flutter 指令 | `pgrep -f flutter_tools` | pub cache、Flutter SDK artifacts |
 | Dart analysis server | `pgrep -f 'dart.*(analysis_server\|language-server)'` | pub cache、Flutter SDK artifacts |
 | Kotlin LSP | `pgrep -f 'kotlin-server\|intellij-server'` | Kotlin LSP workspace 索引 |
@@ -356,10 +389,10 @@ analysis server，而它就是從 `bin/cache/dart-sdk` 執行的，也會讀 pub
 | 項目 | 不自動化的理由 |
 |---|---|
 | 垃圾桶 | TCC（隱私權限）會擋，終端機沒有「完整磁碟取用權限」就讀不到 `~/.Trash`；而且清空是使用者的決定 |
-| Android NDK、最新版與 AVD 在用的 system-images | 刪了要重新下載才能 build 原生程式碼／建 AVD，要判斷專案要哪個版本（舊版 system-images 由 B 級清，D 級只報告大小）。AVD 預設只報告大小，加 `--include-simulators` 才清 |
+| Android NDK、最新版與 AVD 在用的 system-images | 刪了要重新下載才能 build 原生程式碼／建 AVD，要判斷專案要哪個版本（舊版 system-images 由 `--simulators` 清）。AVD 預設只報告大小，加 `--simulators` 才清 |
 | Claude Code／Codex 對話紀錄 | 刪了就不能 resume 舊 session；Claude Code 有自己的保留天數設定（只報告大小） |
 | `~/Library/Application Support` 底下的 app 資料 | 裡面混著設定、登入狀態與快取，要逐個 app 判斷；見 [application-support.md](application-support.md) |
-| 仍可使用且沒有更新版本的 iOS simulator runtime | 要判斷專案還要測哪些 iOS 版本（D 級只刪無法使用與已過時的） |
+| 仍可使用且沒有更新版本的 iOS simulator runtime | 要判斷專案還要測哪些 iOS 版本（`--simulators` 只刪無法使用與已過時的） |
 | Claude desktop VM（`vm_bundles`） | app 自己管理，刪了下次啟動會重新下載，而且可能正在使用 |
 | Chrome 裝置端 AI 模型 | 要從 Chrome 設定關閉，直接刪會被重新下載 |
 | Docker | 映像與 volume 可能有資料，要用 `docker system df` 看過再決定 |
@@ -371,17 +404,17 @@ analysis server，而它就是從 `bin/cache/dart-sdk` 執行的，也會讀 pub
 - **每月一次**：先跑 dry-run 看清單，確認沒問題再加 `--apply`（在 `mac/` 目錄執行）。
 
   ```bash
-  ./clean-dev-mac.sh --include-caches --include-projects           # 專案目錄見 C 級的 CLEAN_PROJECT_DIRS
-  ./clean-dev-mac.sh --apply --include-caches --include-projects
+  ./clean-dev-mac.sh --preset standard --projects           # 專案目錄見 projects 類的 CLEAN_PROJECT_DIRS
+  ./clean-dev-mac.sh --apply --preset standard --projects
   ```
 
 - **磁碟吃緊時**：先結束 Xcode、Chrome、Android Studio 再跑，否則對應項目會被跳過；
   還不夠就照 [disk-space-knowledge.md](disk-space-knowledge.md) 從最大的項目手動處理。
-- A 級可以放心排程；B、C 級清了會讓下次 build 變慢，建議手動跑。
+- basic 可以放心排程；caches、projects 清了會讓下次 build 變慢，simulators 會刪掉模擬器裡的資料，建議手動跑。
 
 ## 選用：排程
 
-本 repo 不提供安裝器，需要時自己建。以下範例只跑 A 級。
+本 repo 不提供安裝器，需要時自己建。以下範例只跑 basic。
 
 launchd（每月 1 日 12:30；把 script 路徑換成 clone 的位置、`/Users/你的帳號` 換成自己的家目錄，
 存成 `~/Library/LaunchAgents/local.clean-dev-mac.plist`）：

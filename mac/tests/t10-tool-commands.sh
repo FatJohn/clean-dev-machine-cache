@@ -179,7 +179,7 @@ preflight_flutter() {
 calls() { cut -f 1,2 "$CALLS" | tr '\t' ' '; }
 dart_count() { grep -c "^dart	" "$CALLS"; }
 
-# simctl delete unavailable 的擁有者只有 xcode、simulator；D 級 iOS 另含 booted_sim、xcodebuild，兩者分開判斷
+# simctl delete unavailable 的擁有者只有 xcode、simulator；simulators iOS 另含 booted_sim、xcodebuild，兩者分開判斷
 XCODE_BUSY=false; any_real_busy xcode simulator && XCODE_BUSY=true
 SIM_BUSY=false; any_real_busy xcode simulator booted_sim xcodebuild && SIM_BUSY=true
 FLUTTER_BUSY=false; any_real_busy flutter_tool dart_analyzer && FLUTTER_BUSY=true
@@ -195,7 +195,7 @@ mkdir -p "$H/.npm/_cacache/content-v2"
 touch "$H/.npm/_cacache/content-v2/blob"
 NPM_HINT="sudo chown -R"
 OUTFILE="$SB/dry.txt"
-run_tools --include-caches > "$OUTFILE" 2>&1
+run_tools --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "dry-run exit 0"
 a_nolog "$OUTFILE" "command not found" "dry-run 沒有找不到的指令"
 echo "  calls: $(calls | tr '\n' ';')"
@@ -222,8 +222,8 @@ echo "[apply：每個外部指令的參數]"
 mkpub "$H/.pub-cache"
 OUTFILE="$SB/apply.txt"
 FL_WANT=sdk; [ "$FLUTTER_BUSY" = true ] && FL_WANT=none
-preflight_flutter "$FL_WANT" --apply --include-caches
-run_tools --apply --include-caches > "$OUTFILE" 2>&1
+preflight_flutter "$FL_WANT" --apply --preset standard
+run_tools --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "apply exit 0"
 a_nolog "$OUTFILE" "command not found" "apply 沒有找不到的指令"
 a_nolog "$OUTFILE" "$NPM_HINT" "apply：~/.npm 全屬於目前使用者，不印 chown 提示"
@@ -269,8 +269,8 @@ if [ "$FLUTTER_BUSY" != true ]; then
     echo "[apply：明確設定的 PUB_CACHE]"
     PCD="$SB/mypub"; mkpub "$PCD"
     OUTFILE="$SB/apply-pc.txt"
-    PC="$PCD" preflight_flutter sdk --apply --include-caches
-    PC="$PCD" run_tools --apply --include-caches > "$OUTFILE" 2>&1
+    PC="$PCD" preflight_flutter sdk --apply --preset standard
+    PC="$PCD" run_tools --apply --preset standard > "$OUTFILE" 2>&1
     a_eq "$?" 0 "exit 0"
     a_eq "$(dart_count)" 1 "dart 只呼叫一次"
     a_line "$CALLS" "dart	pub cache gc --force	PUB_CACHE=$PCD" "PUB_CACHE 指向明確設定的沙盒路徑"
@@ -287,8 +287,8 @@ until pgrep -f flutter_tools >/dev/null 2>&1 || [ "$n" -ge 50 ]; do sleep 0.1; n
 pgrep -f flutter_tools >/dev/null 2>&1 || die "假的 flutter_tools process 沒有起來"
 PCD="$SB/mypub"; mkpub "$PCD"
 OUTFILE="$SB/busy.txt"
-PC="$PCD" preflight_flutter none --apply --include-caches
-PC="$PCD" run_tools --apply --include-caches > "$OUTFILE" 2>&1
+PC="$PCD" preflight_flutter none --apply --preset standard
+PC="$PCD" run_tools --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 kill "$bp" 2>/dev/null; wait "$bp" 2>/dev/null
 a_eq "$(dart_count)" 0 "flutter_tools 在跑：dart 呼叫 0 次"
@@ -300,8 +300,8 @@ echo "[PUB_CACHE=\$HOME：dart 不呼叫]"
 mkdir -p "$H/hosted/h" "$H/global_packages/g" "$H/.tmp/t" "$H/_temp/d"
 for pc in "$H" "$H/"; do
     OUTFILE="$SB/home.txt"
-    PC="$pc" preflight_flutter "$FL_WANT" --apply --include-caches
-    PC="$pc" run_tools --apply --include-caches > "$OUTFILE" 2>&1
+    PC="$pc" preflight_flutter "$FL_WANT" --apply --preset standard
+    PC="$pc" run_tools --apply --preset standard > "$OUTFILE" 2>&1
     a_eq "$?" 0 "PUB_CACHE='$pc'：exit 0"
     a_eq "$(dart_count)" 0 "PUB_CACHE='$pc'：dart 呼叫 0 次"
     a_log "$OUTFILE" "不像 pub cache（是 /、~ 或其上層，或底下沒有 hosted／global_packages），不清：${pc}" "PUB_CACHE='$pc' → WARN"
@@ -311,7 +311,7 @@ for pc in "$H" "$H/"; do
 done
 
 
-echo "[D 級 --include-simulators：iOS 模擬器的 xcrun 呼叫]"
+echo "[simulators --simulators：iOS 模擬器的 xcrun 呼叫]"
 # 假 xcrun（XPATH 目錄）：照樣記到 calls.log；`simctl list devices` 回 $SB/sim-list 的內容（SIM_LIST_RC 檔決定 exit code），
 # `simctl runtime delete` 依 $SB/rt-mode：ok → exit 0；nomatch → 印 simctl 實際的訊息、exit 2；fail → exit 1
 SIMX="$SB/simx"
@@ -341,32 +341,29 @@ xcrun simctl delete all
 xcrun simctl runtime delete --unusable
 xcrun simctl runtime delete --outdated"
 if [ "$SIM_BUSY" = true ]; then
-    skip "真實機器上 Xcode／Simulator／開機中的模擬器／xcodebuild 在跑，D 級 iOS 模擬器整項跳過，略過 xcrun 呼叫斷言"
+    skip "真實機器上 Xcode／Simulator／開機中的模擬器／xcodebuild 在跑，simulators iOS 模擬器整項跳過，略過 xcrun 呼叫斷言"
 else
     OUTFILE="$SB/sim-dry.txt"
-    XPATH="$SIMX" run_tools --include-simulators > "$OUTFILE" 2>&1
+    XPATH="$SIMX" run_tools --simulators > "$OUTFILE" 2>&1
     a_eq "$?" 0 "dry-run exit 0"
-    a_eq "$(calls)" "brew cleanup -n --prune=all
-xcrun simctl list devices" "dry-run：只有查詢型呼叫（brew -n、simctl list devices）"
+    a_eq "$(calls)" "xcrun simctl list devices" "dry-run：只有查詢型呼叫"
     a_log "$OUTFILE" "[DRY-RUN] 會執行 \`xcrun simctl delete all\` 清除 所有 iOS 模擬器（含裡面的 app 與資料）" "dry-run 列出 simctl delete all"
     a_log "$OUTFILE" "[DRY-RUN] 會執行 \`xcrun simctl runtime delete --unusable\`" "dry-run 列出 runtime delete --unusable"
     a_log "$OUTFILE" "[DRY-RUN] 會執行 \`xcrun simctl runtime delete --outdated\`" "dry-run 列出 runtime delete --outdated"
 
     OUTFILE="$SB/sim-apply.txt"
-    XPATH="$SIMX" preflight_flutter none --apply --include-simulators
-    XPATH="$SIMX" run_tools --apply --include-simulators > "$OUTFILE" 2>&1
+    XPATH="$SIMX" preflight_flutter none --apply --simulators
+    XPATH="$SIMX" run_tools --apply --simulators > "$OUTFILE" 2>&1
     a_eq "$?" 0 "apply exit 0"
-    a_eq "$(calls)" "xcrun simctl delete unavailable
-brew cleanup --prune=all
-${SIM_CMDS}" "apply：simctl 呼叫與參數完全相符"
+    a_eq "$(calls)" "${SIM_CMDS}" "apply：simctl 呼叫與參數完全相符"
     a_log "$OUTFILE" "已執行 \`xcrun simctl delete all\`" "log：已執行 delete all"
     a_log "$OUTFILE" "已執行 \`xcrun simctl runtime delete --outdated\`" "log：已執行 runtime delete --outdated"
 
     echo "[有開機中的模擬器：不刪任何模擬器與 runtime]"
     printf '%s\n' '== Devices ==' '    iPhone 17 (11111111-2222-3333-4444-555555555555) (Booted)' > "$SB/sim-list"
     OUTFILE="$SB/sim-booted.txt"
-    XPATH="$SIMX" preflight_flutter none --apply --include-simulators
-    XPATH="$SIMX" run_tools --apply --include-simulators > "$OUTFILE" 2>&1
+    XPATH="$SIMX" preflight_flutter none --apply --simulators
+    XPATH="$SIMX" run_tools --apply --simulators > "$OUTFILE" 2>&1
     a_eq "$?" 0 "exit 0"
     a_eq "$(calls | grep -c -e 'delete all' -e 'runtime delete')" 0 "Booted：沒有 delete all／runtime delete"
     a_log "$OUTFILE" "有開機中的 iOS 模擬器，iOS 模擬器與 runtime 整項略過" "log：Booted 跳過"
@@ -377,8 +374,8 @@ ${SIM_CMDS}" "apply：simctl 呼叫與參數完全相符"
     } > "$SB/sim-list"
     a_eq "$([ "$(wc -c < "$SB/sim-list")" -gt 200000 ] && echo big)" big "假 list 輸出超過 200 KB（大於 pipe buffer）"
     OUTFILE="$SB/sim-booted-big.txt"
-    XPATH="$SIMX" preflight_flutter none --apply --include-simulators
-    XPATH="$SIMX" run_tools --apply --include-simulators > "$OUTFILE" 2>&1
+    XPATH="$SIMX" preflight_flutter none --apply --simulators
+    XPATH="$SIMX" run_tools --apply --simulators > "$OUTFILE" 2>&1
     a_eq "$(calls | grep -c -e 'delete all' -e 'runtime delete')" 0 "大量輸出＋Booted：沒有 delete all／runtime delete"
     a_log "$OUTFILE" "有開機中的 iOS 模擬器，iOS 模擬器與 runtime 整項略過" "log：大量輸出時 Booted 仍跳過"
 
@@ -386,16 +383,16 @@ ${SIM_CMDS}" "apply：simctl 呼叫與參數完全相符"
         echo "[模擬器狀態 ${st}：不刪]"
         printf '%s\n' '== Devices ==' "    iPhone 17 (11111111-2222-3333-4444-555555555555) (${st})" > "$SB/sim-list"
         OUTFILE="$SB/sim-state.txt"
-        XPATH="$SIMX" preflight_flutter none --apply --include-simulators
-        XPATH="$SIMX" run_tools --apply --include-simulators > "$OUTFILE" 2>&1
+        XPATH="$SIMX" preflight_flutter none --apply --simulators
+        XPATH="$SIMX" run_tools --apply --simulators > "$OUTFILE" 2>&1
         a_eq "$(calls | grep -c -e 'delete all' -e 'runtime delete')" 0 "${st}：沒有 delete all／runtime delete"
     done
 
     echo "[simctl list devices 失敗：不刪]"
     printf '%s\n' '== Devices ==' > "$SB/sim-list"; echo 1 > "$SB/sim-list-rc"
     OUTFILE="$SB/sim-listfail.txt"
-    XPATH="$SIMX" preflight_flutter none --apply --include-simulators
-    XPATH="$SIMX" run_tools --apply --include-simulators > "$OUTFILE" 2>&1
+    XPATH="$SIMX" preflight_flutter none --apply --simulators
+    XPATH="$SIMX" run_tools --apply --simulators > "$OUTFILE" 2>&1
     a_eq "$?" 0 "exit 0"
     a_eq "$(calls | grep -c -e 'delete all' -e 'runtime delete')" 0 "list 失敗：沒有 delete all／runtime delete"
     a_log "$OUTFILE" "[WARN] \`xcrun simctl list devices\` 失敗" "log：list 失敗 WARN"
@@ -404,8 +401,8 @@ ${SIM_CMDS}" "apply：simctl 呼叫與參數完全相符"
     echo "[runtime delete 沒有符合的 runtime（exit 2）：SKIP，不算失敗]"
     echo nomatch > "$SB/rt-mode"
     OUTFILE="$SB/sim-nomatch.txt"
-    XPATH="$SIMX" preflight_flutter none --apply --include-simulators
-    XPATH="$SIMX" run_tools --apply --include-simulators > "$OUTFILE" 2>&1
+    XPATH="$SIMX" preflight_flutter none --apply --simulators
+    XPATH="$SIMX" run_tools --apply --simulators > "$OUTFILE" 2>&1
     a_eq "$?" 0 "nomatch：exit 0"
     a_nolog "$OUTFILE" "[ERROR]" "nomatch：沒有 ERROR"
     a_log "$OUTFILE" "沒有無法使用的模擬器 runtime，\`xcrun simctl runtime delete --unusable\` 沒有刪任何東西" "log：--unusable 沒有符合的 runtime"
@@ -414,8 +411,8 @@ ${SIM_CMDS}" "apply：simctl 呼叫與參數完全相符"
     echo "[runtime delete 失敗：ERROR、exit 1]"
     echo fail > "$SB/rt-mode"
     OUTFILE="$SB/sim-rtfail.txt"
-    XPATH="$SIMX" preflight_flutter none --apply --include-simulators
-    XPATH="$SIMX" run_tools --apply --include-simulators > "$OUTFILE" 2>&1
+    XPATH="$SIMX" preflight_flutter none --apply --simulators
+    XPATH="$SIMX" run_tools --apply --simulators > "$OUTFILE" 2>&1
     a_eq "$?" 1 "runtime delete 失敗：exit 1"
     a_log "$OUTFILE" "[ERROR] ✗ 指令失敗：\`xcrun simctl runtime delete --unusable\`" "log：runtime delete 失敗 ERROR"
 fi
@@ -443,7 +440,7 @@ mkdir -p "$H/.npm/_cacache/content-v2" "$H/.npm/_cacache/index-v5"
 touch "$H/.npm/_cacache/content-v2/blob" "$H/.npm/_cacache/index-v5/entry"
 
 OUTFILE="$SB/npm-dry.txt"
-XPATH="$OTHER_ID" run_tools --include-caches > "$OUTFILE" 2>&1
+XPATH="$OTHER_ID" run_tools --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "dry-run exit 0"
 # 假 id 下 ~/.npm 裡每一項都不屬於目前使用者；find 最先檢查起點 ~/.npm 本身，所以只列一個時必定是它，
 # 與遍歷順序無關。-quit 失效時路徑後面會接換行與其他項目，WARN 就不再是「例如 ~/.npm），」
@@ -457,8 +454,8 @@ a_count "$OUTFILE" "sudo" 1 "dry-run：sudo 只出現在提示裡一次"
 a_eq "$(calls | grep -c '^npm ')" 0 "dry-run：npm 沒被呼叫"
 
 OUTFILE="$SB/npm-apply.txt"
-XPATH="$OTHER_ID" preflight_flutter "$FL_WANT" --apply --include-caches
-XPATH="$OTHER_ID" run_tools --apply --include-caches > "$OUTFILE" 2>&1
+XPATH="$OTHER_ID" preflight_flutter "$FL_WANT" --apply --preset standard
+XPATH="$OTHER_ID" run_tools --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "apply exit 0"
 a_logend "$OUTFILE" "$NPM_FIX" "apply：印出 chown 提示"
 a_eq "$(calls | grep -cxF 'npm cache clean --force')" 1 "apply：npm cache clean --force 照樣執行"
@@ -471,15 +468,15 @@ cp "$OTHER_ID/id" "$FAIL_NPM/id"
 printf '#!/bin/bash\necho "npm error code EACCES" >&2\nexit 1\n' > "$FAIL_NPM/npm"
 chmod +x "$FAIL_NPM/npm"
 OUTFILE="$SB/npm-fail.txt"
-XPATH="$FAIL_NPM" preflight_flutter "$FL_WANT" --apply --include-caches
-XPATH="$FAIL_NPM" run_tools --apply --include-caches > "$OUTFILE" 2>&1
+XPATH="$FAIL_NPM" preflight_flutter "$FL_WANT" --apply --preset standard
+XPATH="$FAIL_NPM" run_tools --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 1 "npm 失敗：exit 1"
 a_logend "$OUTFILE" "$NPM_FIX" "npm 失敗：仍印出 chown 提示"
 a_log "$OUTFILE" "[ERROR] ✗ 指令失敗：\`npm cache clean --force\`（${NPM_DESC}）" "npm 失敗：ERROR 指向上方的 chown 提示"
 
 echo "[DISABLE_TOOL_COMMANDS=true：仍檢查並提示]"
 OUTFILE="$SB/npm-disabled.txt"
-DT=true XPATH="$OTHER_ID" run_tools --include-caches > "$OUTFILE" 2>&1
+DT=true XPATH="$OTHER_ID" run_tools --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 a_logend "$OUTFILE" "$NPM_FIX" "DISABLE_TOOL_COMMANDS=true：仍印出 chown 提示"
 a_log "$OUTFILE" "略過（DISABLE_TOOL_COMMANDS）：不執行 npm cache clean --force" "DISABLE_TOOL_COMMANDS=true：npm cache clean 不執行"
@@ -488,7 +485,7 @@ a_eq "$(calls)" "" "DISABLE_TOOL_COMMANDS=true：沒有任何外部指令被呼�
 echo "[沒有 ~/.npm：不檢查、不報錯]"
 rm -rf "${H:?}/.npm"
 OUTFILE="$SB/npm-none.txt"
-XPATH="$OTHER_ID" run_tools --include-caches > "$OUTFILE" 2>&1
+XPATH="$OTHER_ID" run_tools --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 a_nolog "$OUTFILE" "$NPM_HINT" "沒有 ~/.npm：不印 chown 提示"
 a_nolog "$OUTFILE" "No such file" "沒有 ~/.npm：沒有找不到檔案的錯誤"
@@ -521,7 +518,7 @@ else
     a_eq "$(/usr/bin/stat -f %Su "$ROOT_LINK")" root "hard link 的擁有者是 root"
     a_eq "$(/usr/bin/stat -f %u "$H/.npm")" "$(id -u)" "沙盒的 ~/.npm 本身屬於目前使用者"
     OUTFILE="$SB/npm-nested.txt"
-    run_tools --include-caches > "$OUTFILE" 2>&1
+    run_tools --preset standard > "$OUTFILE" 2>&1
     a_eq "$?" 0 "dry-run exit 0"
     a_log "$OUTFILE" "[WARN] npm 的目錄 ~/.npm 底下有不屬於你的檔案（例如 ${ROOT_LINK}），通常是" "dry-run：WARN 的例子是深層的 root-entry"
     a_nolog "$OUTFILE" "（例如 $H/.npm）" "dry-run：WARN 的例子不是 ~/.npm 本身"

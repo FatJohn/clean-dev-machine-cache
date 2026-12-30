@@ -11,7 +11,7 @@ mkdir -p "$SB/outside/dd/p1" "$SB/outside/ds/old" "$H/Library/Developer/Xcode"; 
 ln -s "$SB/outside/dd" "$H/Library/Developer/Xcode/DerivedData"
 ln -s "$SB/outside/ds" "$H/Library/Developer/Xcode/iOS DeviceSupport"
 OUTFILE="$SB/r.txt"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit 0"
 a_exists "$SB/outside/dd/p1" "symlink 指到的 DerivedData 內容保留"
 a_exists "$SB/outside/ds/old" "symlink 指到的 DeviceSupport 舊項目保留"
@@ -47,7 +47,7 @@ DS="$H/Library/Developer/Xcode/macOS DeviceSupport"
 mkdir -p "$DS/locked" "$DS/gone"; echo x > "$DS/locked/f"; chflags uchg "$DS/locked/f"; old "$DS/locked" "$DS/gone"
 OUTFILE="$SB/f3.txt"
 printf '#!/bin/bash\nexit 1\n' > "$SB/fakebin/pgrep"; chmod +x "$SB/fakebin/pgrep"   # 真實機器開著 Xcode 也照測
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 rc=$?
 rm "$SB/fakebin/pgrep"
 a_eq "$rc" 1 "exit 1"

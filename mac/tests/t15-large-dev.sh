@@ -51,7 +51,7 @@ a_eq "$(verdict "$CT/s/444")" "875 自行確認" "查不到所屬 session：自�
 a_eq "$(verdict "$CT/s/.cleaning-555")" "874 可刪" "上次刪到一半留下的也列出"
 a_eq "$(verdict "$CT/s/666")" "873 保留" "有程式在用：保留"
 a_eq "$(verdict "$H/.gradle/wrapper/dists/gradle-9.8-bin")" "292 保留" "-bin 的發行版也認得"
-a_nolog "$OUTFILE" "A 級" "不連帶跑 A–D 級"
+a_nolog "$OUTFILE" "basic" "不連帶跑 各類別"
 a_eq "$(verdict "$H/.gradle/caches/9.9")" "200 可刪" "Gradle 快取：可刪"
 a_eq "$(verdict "$H/.gradle/caches/edge")" "100 可刪" "剛好 100 MiB 列入"
 a_eq "$(verdict "$H/.gradle/caches/small")" "" "不到 100 MiB 不列"
@@ -148,7 +148,7 @@ a_log "$OUTFILE" "經過 symlink，沒有檢查：$SDK/system-images" "上層是
 
 echo "[只能單獨執行]"
 CPD="$SB/work"
-for a in --apply --include-caches --include-simulators --include-projects "--projects $SB/work" "--stale-days 9"; do
+for a in --apply --basic --caches --simulators "--preset light" --projects "--projects $SB/work" "--stale-days 9"; do
     # shellcheck disable=SC2086  # 旗標與值要拆成兩個參數
     run_script "$H" --large-dev $a > "$OUTFILE" 2>&1
     a_eq "$?" 2 "並用 ${a%% *}：exit 2"

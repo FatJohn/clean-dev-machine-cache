@@ -13,7 +13,7 @@ snap() { ( cd "$SB" && find . ! -name '*.lst' ! -name 'r.txt' | sort ) > "$SB/$1
 for h in "" "/" "//" "/." "$SB/does-not-exist"; do
     snap b
     OUTFILE="$SB/r.txt"
-    run_script "$h" --include-caches > "$OUTFILE" 2>&1
+    run_script "$h" --preset standard > "$OUTFILE" 2>&1
     a_eq "$?" 2 "HOME='${h}' → exit 2"
     snap a
     if cmp -s "$SB/b.lst" "$SB/a.lst"; then pass "HOME='${h}' 沙盒沒有任何變動（沒建 log 目錄）"; else fail "HOME='${h}' 沙盒有變動：$(diff "$SB/b.lst" "$SB/a.lst" | tr '\n' ' ')"; fi

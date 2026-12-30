@@ -1,5 +1,5 @@
 #!/bin/bash
-# --apply --include-caches --projects 全跑一次：各級項目的刪除／保留、symlink 一律略過、
+# --apply --preset standard --projects 全跑一次：各級項目的刪除／保留、symlink 一律略過、
 # 沙盒外的目標不被動到、DISABLE_TOOL_COMMANDS 下不呼叫任何外部工具、pub cache 走路徑清理。
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -14,7 +14,7 @@ for d in dd hosted fcache nm; do
 done
 old "$OUT/nm"; echo {} > "$OUT/nm/.package-lock.json"; old "$OUT/nm/.package-lock.json"
 
-# ---- A 級 ----
+# ---- basic ----
 mkdir -p "$H/Library/Developer/Xcode"
 ln -s "$OUT/dd" "$H/Library/Developer/Xcode/DerivedData"
 mkdir -p "$H/Library/Developer/Xcode/Products/My App" "$H/Library/Developer/Xcode/Archives/keep me" \
@@ -35,7 +35,7 @@ mkdir -p "$H/Library/Developer/CoreSimulator/Caches/dyld/x" "$H/Library/Develope
     "$H/.azure/logs/a"
 touch "$H/.config/gcloud/credentials.db" "$H/.azure/azureProfile.json"
 
-# ---- B 級 ----
+# ---- caches ----
 mkdir -p "$H/.npm/_logs" "$H/.npm/_cacache/x" "$H/Library/Caches/Yarn/y" "$H/.yarn/berry/cache/z" "$H/.bun/install/cache/b"
 mkdir -p "$H/.gradle/caches/c" "$H/.gradle/daemon/d" "$H/.gradle/.tmp/t" "$H/.gradle/wrapper/dists/w"
 echo signing > "$H/.gradle/gradle.properties"
@@ -59,7 +59,7 @@ echo token > "$H/.expo/state.json"; echo k > "$H/.android/adbkey"
 TDS="$H/Library/Developer/Xcode/tvOS DeviceSupport"
 mkdir -p "$TDS/old t" "$TDS/new t"; old "$TDS/old t"
 
-# ---- C 級 ----
+# ---- projects ----
 PR="$SB/projects"
 mkdir -p "$PR/app one/build/x"; touch "$PR/app one/pubspec.yaml"; old "$PR/app one/build/x" "$PR/app one/build"
 mkdir -p "$PR/app fresh/build/x"; touch "$PR/app fresh/pubspec.yaml"
@@ -74,7 +74,7 @@ mkdir -p "$PR/linked"; touch "$PR/linked/package.json"; ln -s "$OUT/nm" "$PR/lin
 ( cd "$OUT" && find . | sort ) > "$SB/out-before.lst"
 
 OUTFILE="$SB/run.txt"
-FR="$FS" run_script "$H" --apply --include-caches --projects "$PR" > "$OUTFILE" 2>&1
+FR="$FS" run_script "$H" --apply --preset standard --projects "$PR" > "$OUTFILE" 2>&1
 a_eq "$?" 0 "exit code 0"
 a_nolog "$OUTFILE" "[ERROR]" "沒有 ERROR"
 
@@ -82,7 +82,7 @@ a_nolog "$OUTFILE" "[ERROR]" "沒有 ERROR"
 if cmp -s "$SB/out-before.lst" "$SB/out-after.lst"; then pass "沙盒外目標完全沒變"; else fail "沙盒外目標被動到：$(diff "$SB/out-before.lst" "$SB/out-after.lst" | tr '\n' ' ')"; fi
 if [ -s "$SB/calls.log" ]; then fail "DISABLE_TOOL_COMMANDS 下呼叫了外部工具：$(tr '\n' ';' < "$SB/calls.log")"; else pass "沒有呼叫任何外部工具"; fi
 
-echo "[A 級]"
+echo "[basic]"
 a_exists "$H/Library/Developer/Xcode/DerivedData" "DerivedData symlink 保留"
 if any_real_busy xcode xcodebuild; then
     skip "真實機器上 Xcode／xcodebuild 在跑，DerivedData 在 symlink 檢查前就被跳過"
@@ -108,7 +108,7 @@ a_gone "$CR/codex-runtime-install-old" "codex-runtime-install 舊暫存刪除"
 a_exists "$CR/codex-runtime-install-new" "codex-runtime-install 新暫存保留"
 a_exists "$CR/other-old" "不符合命名的舊目錄保留"
 a_cleaned empty "$H/Library/Developer/CoreSimulator/Caches" "CoreSimulator 快取" xcode simulator booted_sim xcodebuild
-a_exists "$H/Library/Developer/CoreSimulator/Devices/keep-dev" "A 級不碰 CoreSimulator/Devices"
+a_exists "$H/Library/Developer/CoreSimulator/Devices/keep-dev" "basic 不碰 CoreSimulator/Devices"
 a_cleaned empty "$H/Library/Developer/XCTestDevices" "XCTestDevices" xcode simulator booted_sim xcodebuild
 a_cleaned gone "$H/Library/Developer/Xcode/UserData/IB Support" "Interface Builder 快取" xcode
 a_exists "$H/Library/Developer/Xcode/UserData/xcschemes" "Xcode UserData 的其他內容保留"
@@ -118,7 +118,7 @@ a_exists "$H/.config/gcloud/credentials.db" "gcloud 憑證保留"
 a_empty_dir "$H/.azure/logs" "Azure CLI logs 清空"
 a_exists "$H/.azure/azureProfile.json" "Azure 設定保留"
 
-echo "[B 級]"
+echo "[caches]"
 a_exists "$H/.npm/_cacache/x" "npm _cacache 保留（DISABLE 下不跑 npm cache clean）"
 a_log "$OUTFILE" "略過（DISABLE_TOOL_COMMANDS）：不執行 npm cache clean --force" "log：npm 因 DISABLE 略過"
 a_gone "$H/.npm/_logs" "npm _logs 刪除"
@@ -179,13 +179,13 @@ a_cleaned empty "$H/Library/Caches/Google/AndroidStudio2025.1/caches" "Android S
 a_exists "$H/Library/Caches/Google/AndroidStudio2025.1/LocalHistory/h" "Android Studio LocalHistory 保留"
 a_gone "$H/.kube/cache/discovery" "kubectl discovery 快取刪除"
 a_exists "$H/.kube/cache/oidc-login/t" "kubelogin token 保留"
-a_exists "$H/.android/avd/Pixel.avd" "B 級不碰 AVD"
+a_exists "$H/.android/avd/Pixel.avd" "caches 不碰 AVD"
 a_exists "$H/.android/adbkey" "adbkey 保留"
 a_cleaned gone "$H/.cache/swift-package-manager" "SwiftPM 全域快取" xcode xcodebuild
 a_cleaned gone "$TDS/old t" "tvOS DeviceSupport" xcode
 a_exists "$TDS/new t" "tvOS DeviceSupport 90 天內保留"
 
-echo "[C 級]"
+echo "[projects]"
 a_gone "$PR/app one/build" "久未更新的 Flutter build 刪除"
 a_exists "$PR/app fresh/build/x" "新的 Flutter build 保留"
 a_gone "$PR/web two/node_modules" "久未安裝的 node_modules 刪除"

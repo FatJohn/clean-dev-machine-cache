@@ -195,6 +195,8 @@ sb_guard_projects() {
     cwd="$(pwd -P)"
     [ "$cwd" != / ] || cwd=""
     for a in "$@"; do
+        # --projects 後面接旗標＝沒帶目錄，用 CLEAN_PROJECT_DIRS（由 CPD 另外檢查）
+        case "$a" in -*) want=false ;; esac
         if [ "$want" = true ]; then
             want=false
             dirs=()

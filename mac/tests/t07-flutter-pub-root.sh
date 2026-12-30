@@ -17,23 +17,23 @@ H="$SB/h"; mkdir -p "$H/bin/x"
 
 echo "[FLUTTER_ROOT]"
 OUTFILE="$SB/r1.txt"
-FR=/ run_script "$H" --include-caches > "$OUTFILE" 2>&1   # 沙盒外的值只跑 dry-run
+FR=/ run_script "$H" --preset standard > "$OUTFILE" 2>&1   # 沙盒外的值只跑 dry-run
 a_log "$OUTFILE" "FLUTTER_ROOT 不像 Flutter SDK（缺 bin/flutter 或 bin/internal，或是 /、~ 或其上層），不清：/" "FLUTTER_ROOT=/ → WARN 不清"
 
 OUTFILE="$SB/r2.txt"
-FR="$H" run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+FR="$H" run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_log "$OUTFILE" "FLUTTER_ROOT 不像 Flutter SDK" "FLUTTER_ROOT=HOME（沒有 ~/bin/cache）→ WARN"
 a_exists "$H/bin/x" "HOME/bin 保留"
 
 mkdir -p "$H/bin/cache/userdata"; mkflutter_sdk "$H"   # 連 bin/flutter、bin/internal 都有，仍因為是 HOME 而拒絕
 OUTFILE="$SB/r3.txt"
-FR="$H" run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+FR="$H" run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_exists "$H/bin/cache/userdata" "FLUTTER_ROOT=HOME 且長得像 SDK：~/bin/cache 保留"
 a_log "$OUTFILE" "FLUTTER_ROOT 不像 Flutter SDK" "FLUTTER_ROOT=HOME → WARN"
 
 FS="$SB/fakesdk"; mkflutter_sdk "$FS"; mkdir -p "$FS/bin/cache/c"
 OUTFILE="$SB/r4.txt"
-FR="$FS" run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+FR="$FS" run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 if [ "$BUSY" = true ]; then
     skip "合法的假 SDK 會清 bin/cache：${BUSY_REASON}"
     a_exists "$FS/bin/cache" "忙碌時合法的假 SDK：bin/cache 保留"
@@ -45,7 +45,7 @@ fi
 
 FS2="$SB/halfsdk"; mkdir -p "$FS2/bin/cache/c"; printf '#!/bin/sh\n' > "$FS2/bin/flutter"
 OUTFILE="$SB/r5.txt"
-FR="$FS2" run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+FR="$FS2" run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_exists "$FS2/bin/cache/c" "有 bin/flutter 沒有 bin/internal：bin/cache 保留"
 a_log "$OUTFILE" "FLUTTER_ROOT 不像 Flutter SDK" "log：缺 bin/internal → WARN"
 
@@ -53,7 +53,7 @@ echo "[PUB_CACHE]"
 H2="$SB/h2"; mkdir -p "$H2/git/myrepo" "$H2/hosted/h" "$H2/.tmp/t" "$H2/_temp/d" "$H2/hosted-hashes/x"
 for pc in "$H2" "$H2/"; do
     OUTFILE="$SB/p.txt"
-    PC="$pc" run_script "$H2" --apply --include-caches > "$OUTFILE" 2>&1
+    PC="$pc" run_script "$H2" --apply --preset standard > "$OUTFILE" 2>&1
     a_exists "$H2/git/myrepo" "PUB_CACHE='${pc}'：~/git 保留"
     a_exists "$H2/hosted/h" "PUB_CACHE='${pc}'：~/hosted 保留"
     a_exists "$H2/.tmp/t" "PUB_CACHE='${pc}'：~/.tmp 保留"
@@ -65,7 +65,7 @@ done
 PCD="$SB/mypub"
 mkdir -p "$PCD/hosted/pub.dev/x" "$PCD/git/g" "$PCD/bin" "$PCD/global_packages/melos" "$PCD/_temp/d" "$PCD/hosted-hashes/pub.dev" "$PCD/.tmp/t"
 OUTFILE="$SB/p2.txt"
-PC="$PCD" run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+PC="$PCD" run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 if [ "$BUSY" = true ]; then
     skip "自訂 PUB_CACHE 會走路徑清理：${BUSY_REASON}"
     a_exists "$PCD/hosted/pub.dev/x" "忙碌時自訂 PUB_CACHE：hosted 保留"
@@ -83,7 +83,7 @@ a_exists "$PCD/global_packages/melos" "自訂 PUB_CACHE：global_packages 保留
 
 NP="$SB/notpub"; mkdir -p "$NP/git/g" "$NP/bin" "$NP/_temp/d"
 OUTFILE="$SB/p3.txt"
-PC="$NP" run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+PC="$NP" run_script "$H" --apply --preset standard > "$OUTFILE" 2>&1
 a_exists "$NP/git/g" "只有 git＋bin 的目錄：git 保留"
 a_exists "$NP/_temp/d" "只有 git＋bin 的目錄：_temp 保留"
 a_log "$OUTFILE" "不像 pub cache" "只有 git＋bin 的目錄 → WARN"

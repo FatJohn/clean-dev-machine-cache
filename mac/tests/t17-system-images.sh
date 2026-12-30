@@ -1,5 +1,5 @@
 #!/bin/bash
-# B 級的 Android system-images：同一種（tag/abi）只留最新版；AVD 在用的與預發行版保留；
+# --simulators 的 Android system-images：同一種（tag/abi）只留最新版；AVD 在用的與預發行版保留；
 # 有 AVD 讀不出映像時整項不刪；Android Studio／emulator／Gradle daemon 在跑時跳過。
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "$(dirname "$0")/lib.sh"
@@ -22,34 +22,40 @@ printf 'image.sysdir.1=system-images/android-29/%s/\n' "$G" > "$SB/elsewhere/Thr
 printf 'path=%s\n' "$A/One.avd" > "$A/One.ini"
 printf 'path=%s\n' "$SB/elsewhere/Three.avd" > "$A/Three.ini"
 
+# --simulators 會連 AVD 一起清，所以每次 --apply 之後都從備份放回來，下一個案例才有 AVD 可以判斷
+cp -R "$A" "$SB/avd-backup"
+restore_avds() { mkdir -p "$A"; cp -R "$SB/avd-backup/" "$A/"; }
+
 OUTFILE="$SB/a.txt"
 run_script "$H" --apply > "$OUTFILE" 2>&1
-a_exists "$I/android-35/$G" "沒加 --include-caches：不動"
-run_script "$H" --include-caches > "$OUTFILE" 2>&1
+a_exists "$I/android-35/$G" "沒加 --simulators：不動"
+run_script "$H" --simulators > "$OUTFILE" 2>&1
 a_exists "$I/android-35/$G" "dry-run：保留"
 a_log "$OUTFILE" "[DRY-RUN] 會清除 Android system-image 舊版本 android-35/$G" "dry-run log：列出舊版"
 
 mkdir -p "$A/Broken.avd"
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --simulators > "$OUTFILE" 2>&1
 a_exists "$I/android-35/$G" "有 AVD 讀不出映像：整項保留"
 a_log "$OUTFILE" "讀不出這個 AVD 用哪個映像" "log：說明原因"
-rmdir "$A/Broken.avd"
+[ ! -d "$A/Broken.avd" ] || rmdir "$A/Broken.avd"
+restore_avds
 for v in qemu-system GradleDaemon 'Android Studio'; do
     printf '%s' "$v" > "$SB/busy"
-    run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+    run_script "$H" --apply --simulators > "$OUTFILE" 2>&1
     a_exists "$I/android-35/$G" "${v} 在跑：整項保留"
+    restore_avds
 done
 rm "$SB/busy"
 
 echo "[讀不到 AVD 不等於沒有 AVD]"
 # kept <說明>  apply 一次，AVD 在用的 33 與沒人用的 35 都要在（整項略過）
-kept() { run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1; a_exists "$I/android-33/$G" "$1"; a_exists "$I/android-35/$G" "$1：整項略過"; a_log "$OUTFILE" "讀不到 AVD 設定" "log：說明原因"; }
-chmod 000 "$A"; kept "avd 目錄讀不到"; chmod 700 "$A"
-chmod 000 "$H/.android"; kept ".android 讀不到"; chmod 700 "$H/.android"
-chmod 000 "$A/Three.ini"; kept ".ini 讀不到"; chmod 600 "$A/Three.ini"
+kept() { run_script "$H" --apply --simulators > "$OUTFILE" 2>&1; a_exists "$I/android-33/$G" "$1"; a_exists "$I/android-35/$G" "$1：整項略過"; a_log "$OUTFILE" "讀不到 AVD 設定" "log：說明原因"; }
+chmod 000 "$A"; kept "avd 目錄讀不到"; chmod 700 "$A"; restore_avds
+chmod 000 "$H/.android"; kept ".android 讀不到"; chmod 700 "$H/.android"; restore_avds
+chmod 000 "$A/Three.ini"; kept ".ini 讀不到"; [ ! -e "$A/Three.ini" ] || chmod 600 "$A/Three.ini"; restore_avds
 mv "$A" "$SB/ext"; ln -s "$SB/nope" "$A"; kept "avd 是斷掉的 symlink"; rm "$A"; mv "$SB/ext" "$A"
 # with_env <變數=值>  dry-run；另一個位置的 AVD 用 35
-with_env() { env -i "$1" HOME="$H" PATH="$SB/fakebin:/usr/bin:/bin" CODE_SIGN_CLONE_BASE="$SB/X" CLAUDE_TMP_DIR="$SB/claude tmp" LOG_DIR="$SB/logs" DISABLE_TOOL_COMMANDS=true /bin/bash "$SCRIPT" --include-caches > "$OUTFILE" 2>&1; }
+with_env() { env -i "$1" HOME="$H" PATH="$SB/fakebin:/usr/bin:/bin" CODE_SIGN_CLONE_BASE="$SB/X" CLAUDE_TMP_DIR="$SB/claude tmp" LOG_DIR="$SB/logs" DISABLE_TOOL_COMMANDS=true /bin/bash "$SCRIPT" --simulators > "$OUTFILE" 2>&1; }
 E="$SB/env"
 for v in ANDROID_AVD_HOME:. ANDROID_USER_HOME:avd ANDROID_EMULATOR_HOME:avd ANDROID_SDK_HOME:avd ANDROID_SDK_HOME:.android/avd ANDROID_PREFS_ROOT:.android/avd; do
     rm -rf "${E:?}"; mkdir -p "$E/${v#*:}/Five.avd"
@@ -62,7 +68,7 @@ a_log "$OUTFILE" "讀不到 AVD 設定" "ANDROID_AVD_HOME 指到不存在的目�
 
 mv "$A" "$SB/ext"; ln -s "$SB/ext" "$A"   # avd 搬到別處、原位置是 symlink，下面的 apply 照樣要認得
 
-run_script "$H" --apply --include-caches > "$OUTFILE" 2>&1
+run_script "$H" --apply --simulators > "$OUTFILE" 2>&1
 a_eq "$?" 0 "apply exit 0"
 a_gone "$I/android-35/$G" "舊版 35 刪除"
 a_gone "$I/android-36/$G" "36 比 36.1 舊，刪除"

@@ -23,7 +23,7 @@
   `--projects` 這類通過檢查的根目錄本身或上面經過 symlink 不算（細節見 [安全檢查](docs/usage.md#安全檢查)）。
 - **刻意不碰**：垃圾桶、Android NDK、仍可使用且沒有更新版本的 iOS simulator runtime、Claude desktop VM、
   Chrome 裝置端 AI 模型、Docker、Time Machine 本機快照、Xcode Archives、`~/Library/Application Support`
-  底下的 app 資料。AVD 與所有 iOS 模擬器只在加 `--include-simulators`（D 級）時才清。這些要人判斷，手動步驟見 [docs/disk-space-knowledge.md](docs/disk-space-knowledge.md)
+  底下的 app 資料。AVD 與所有 iOS 模擬器只在加 `--simulators`（或 `--preset full`）時才清。這些要人判斷，手動步驟見 [docs/disk-space-knowledge.md](docs/disk-space-knowledge.md)
   與 [docs/application-support.md](docs/application-support.md)。
 
 ## 快速開始
@@ -45,25 +45,29 @@ cd clean-dev-machine-cache/mac
 進到 `mac/` 之後：
 
 ```bash
-./clean-dev-mac.sh --include-caches                      # 先看 A + B 級會清什麼
-./clean-dev-mac.sh --projects ~/your-projects            # 看 A + C 級，換成你放專案的目錄
-./clean-dev-mac.sh --include-simulators                  # 看 A + D 級（所有模擬器）
-./clean-dev-mac.sh --apply --include-caches              # 確認沒問題再真的刪
+./clean-dev-mac.sh --preset standard                     # 平常清理：先看會清什麼
+./clean-dev-mac.sh --preset standard --apply             # 確認沒問題再真的刪
+./clean-dev-mac.sh --projects ~/your-projects            # 只看專案產物，換成你放專案的目錄
+./clean-dev-mac.sh --simulators                          # 只看模擬器（會列出每一台的名稱）
+./clean-dev-mac.sh --simulators --keep-simulator "iPhone 17e"   # 保留這一台，其他都清
 ```
 
 log 寫在 `~/logs/clean-dev-mac/`（可用 `LOG_DIR` 覆寫），`--apply` 時會刪掉超過 30 天的舊 log。
 清之前先結束 Xcode、Chrome、Android Studio，否則對應項目會被跳過。
 
-## 四個等級
+## 四個類別
 
-| 等級 | 旗標 | 清什麼 | 代價 |
+指定哪一類就只清哪一類，可以疊加；都沒指定時只清 basic。
+
+| 類別 | 旗標 | 清什麼 | 代價 |
 |---|---|---|---|
-| A | 預設 | Chrome／Edge code_sign_clone、Xcode DerivedData／Products／應用程式快取、失效模擬器、CoreSimulator logs、Codex CLI 舊版本、已結束的 Claude Code session 的 scratchpad（閒置超過 1 天；查不到所屬 session 的保留）與其他暫存、Homebrew（`brew cleanup --prune=all`）、Codex runtime 安裝暫存、CoreSimulator 快取、XCTestDevices、Interface Builder 快取、JetBrains／gcloud／Azure CLI 的 log；AVD、Claude Code／Codex 對話紀錄只報告大小 | 沒有副作用，或只是重建成本 |
-| B | `--include-caches` | npm、pnpm、Yarn、Bun、Go、.NET、Gradle、CocoaPods、SwiftPM（兩個位置）、pub cache、Flutter SDK artifacts、Dart analysis server、各平台舊的 DeviceSupport、Chrome／Edge／Cursor 快取、Kotlin/Native 的舊版本、Android Studio 快取（每個版本只清 `caches`／`index`／`tmp`，`LocalHistory` 不碰）、Android SDK／build 快取、沒有 AVD 在用的舊版 Android system-images、久未使用的 Kotlin LSP 索引、Robolectric 下載的 android-all、Corepack／node-gyp／pip／Poetry／Expo 等開發工具快取；Playwright 只報告 | 下次用到時重新下載 |
-| C | `--projects DIR`，或設 `CLEAN_PROJECT_DIRS` 後加 `--include-projects` | DIR 底下久未動過（`--stale-days`，預設 30 天）的 Flutter `build/`、`.dart_tool` 與 `node_modules` | 下次打開專案要重新 build／install |
-| D | `--include-simulators` | 所有 iOS 模擬器（`simctl delete all`，有開機中的就整項跳過）、無法使用或已過時的模擬器 runtime、所有 Android AVD；system-images 只報告大小 | 模擬器與裡面的 app、資料全失，要用時重建 |
+| basic | `--basic` | Chrome／Edge code_sign_clone、Xcode DerivedData／Products／應用程式快取、失效模擬器、CoreSimulator logs、Codex CLI 舊版本、已結束的 Claude Code session 的 scratchpad（閒置超過 1 天；查不到所屬 session 的保留）與其他暫存、Homebrew（`brew cleanup --prune=all`）、Codex runtime 安裝暫存、CoreSimulator 快取、XCTestDevices、Interface Builder 快取、JetBrains／gcloud／Azure CLI 的 log；AVD、Claude Code／Codex 對話紀錄只報告大小 | 沒有副作用，或只是重建成本 |
+| caches | `--caches` | npm、pnpm、Yarn、Bun、Go、.NET、Gradle、CocoaPods、SwiftPM（兩個位置）、pub cache、Flutter SDK artifacts、Dart analysis server、各平台舊的 DeviceSupport、Chrome／Edge／Cursor 快取、Kotlin/Native 的舊版本、Android Studio 快取（每個版本只清 `caches`／`index`／`tmp`，`LocalHistory` 不碰）、Android SDK／build 快取、久未使用的 Kotlin LSP 索引、Robolectric 下載的 android-all、Corepack／node-gyp／pip／Poetry／Expo 等開發工具快取；Playwright 只報告 | 下次用到時重新下載 |
+| projects | `--projects DIR`，或設 `CLEAN_PROJECT_DIRS` 後加 `--projects` | DIR 底下久未動過（`--stale-days`，預設 30 天）的 Flutter `build/`、`.dart_tool` 與 `node_modules` | 下次打開專案要重新 build／install |
+| simulators | `--simulators` | 所有 iOS 模擬器（有開機中的就整項跳過）、無法使用或已過時的模擬器 runtime、所有 Android AVD、沒有 AVD 在用的舊版 Android system-images；要保留的用 `--keep-simulator` 指定 | 模擬器與裡面的 app、資料全失，要用時重建 |
 
-各項目的路徑與做法見 [docs/usage.md 的「四個等級」](docs/usage.md#四個等級)。
+`--preset` 是固定的組合：`light` 是 basic，`standard` 是 basic＋caches，`full` 是全部（包含刪掉所有模擬器）。
+各項目的路徑與做法見 [docs/usage.md 的「四個類別」](docs/usage.md#四個類別)。
 
 ## `tools/gpscan-summary.py`
 
@@ -91,7 +95,7 @@ bash tests/run.sh       # 在 mac/ 目錄執行；-v 印出每支測試的完整
 開跑前先確認每個工具都解析到假工具。若 `/opt/flutter` 存在，`t10` 會整支 SKIP，避免偵測退化時碰到真實 SDK。
 安全保證的細節寫在 `tests/lib.sh` 開頭。
 擁有者 app 的判斷看的是整台機器的 process，所以測試時開著 Chrome／Edge 等，對應斷言會改成檢查「有跳過」。
-`t12-simulators.sh` 專測 D 級、B 級的 Android 快取，以及 xcodebuild、IntelliJ、Kotlin compile daemon 擁有者與 A 級 AVD 只報告，改用沙盒裡的假 `pgrep`，不受真實機器上開著的 app 影響。
+`t12-simulators.sh` 專測 simulators 類、caches 類的 Android 快取，以及 xcodebuild、IntelliJ、Kotlin compile daemon 擁有者與 basic 類的 AVD 只報告，改用沙盒裡的假 `pgrep`，不受真實機器上開著的 app 影響。
 
 ## 相容性
 

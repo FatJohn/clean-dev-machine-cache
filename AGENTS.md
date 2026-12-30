@@ -30,9 +30,13 @@
   不在起點底下的路徑不查（`/tmp`、`/var` 本身就是 symlink）。傳了起點，起點本身與它上面的 symlink 就不再檢查，
   所以新增清理項目時，只有根目錄先通過這類結構驗證才傳起點；沒有驗證函式的 HOME 底下路徑一律不傳。
 - 擁有者 app 在跑時該項直接跳過（`skip_if_busy`／`owner_running`），不等待、不殺 process。
-- D 級（`--include-simulators`）的 iOS 模擬器與 runtime 只經 `xcrun simctl`，不直接刪 `CoreSimulator/Devices`；
+- 指定哪一類就只清哪一類（`--basic`／`--caches`／`--projects`／`--simulators`，`--preset` 是固定組合）；都沒指定時只清 basic。
+  舊的 `--include-*` 會連 basic 一起清，所以報錯、不當同義。函式前綴對應：`tier_a_` basic、`tier_b_` caches、`tier_c` projects、`tier_d_` simulators。
+- `--keep-simulator` 的任何一個名稱找不到，simulators 整類不清（`keep_simulators_exist`）；有保留清單時只刪認得出名稱、又不在清單上的，
+  不用 `delete all`，basic 也不跑 `simctl delete unavailable`。
+- simulators 類的 iOS 模擬器與 runtime 只經 `xcrun simctl`，不直接刪 `CoreSimulator/Devices`；
   `simctl list devices` 有 `(Booted)`／`(Booting)`／`(Shutting Down)` 或查詢失敗就整項跳過，不關機。
-  CoreSimulator 快取、XCTestDevices 與 D 級的 iOS 項目都把 `booted_sim`（`launchd_sim`）與 `xcodebuild` 列為擁有者；
+  CoreSimulator 快取、XCTestDevices 與 simulators 類的 iOS 項目都把 `booted_sim`（`launchd_sim`）與 `xcodebuild` 列為擁有者；
   DerivedData、Products、`com.apple.dt.Xcode` 與 SwiftPM 快取也把 `xcodebuild` 列為擁有者（Xcode.app 沒開時的 `flutter build ipa`）。
 - Android Studio 快取（`~/Library/Caches/Google/AndroidStudio*`）不分新舊版本，只清各版本的 `caches`／`index`／`tmp`，
   不整個刪版本目錄：同層的 `LocalHistory` 含未 commit 的改動，無法重建。
@@ -48,6 +52,7 @@
   刪數十 GB 要好幾分鐘，使用者會在途中 resume 舊 session，而 resume 沿用同一個編號、不更新目錄 mtime。
 - 判斷「有沒有人在用」時，讀不到不等於沒有：`sessions` 目錄、登記檔、AVD 目錄或 `.ini` 讀不到就整項略過。
 - Android system-images 只刪「同一種裡不是最新、也沒有 AVD 在用」的；有 AVD 讀不出映像就整項略過。
+  排在刪 AVD 之前：順序反過來，預覽說「有 AVD 在用，保留」的映像會在實際執行時被刪。
   沒有 `system.img` 的映像不參與「最新」的比較，也不刪。
 - `DISABLE_TOOL_COMMANDS=true` 時任何外部清理指令都不執行（`pgrep`、`lsof`、`du` 這類唯讀的系統工具照跑），連 `pnpm store path`、`go env` 這類查詢型呼叫也由
   `tools_disabled` 擋掉；`detect_flutter_root` 此時只認明確設定的 `FLUTTER_ROOT`。
