@@ -163,7 +163,9 @@ while [ $# -gt 0 ]; do
             if [ $# -ge 2 ]; then
                 case "$2" in
                     -*) ;;
-                    *) PROJECTS_GIVEN=true; add_project_dirs "$2"; shift ;;
+                    # 空值多半是變數沒設（--projects "$DIR"）；不報錯就會什麼都沒清卻顯示成功
+                    *) [ -n "${2//:/}" ] || { echo "--projects 的目錄是空的" >&2; exit 2; }
+                       PROJECTS_GIVEN=true; add_project_dirs "$2"; shift ;;
                 esac
             fi ;;
         --preset)
@@ -1677,7 +1679,7 @@ tier_d_ios_simulators() {
     local udid name found=false
     if [ -z "$KEEP_SIMULATORS" ]; then
         while IFS='	' read -r udid name; do
-            [ -z "$udid" ] || log_info "iOS 模擬器：會刪 ${name}（${udid}）"
+            [ -z "$udid" ] || log_info "iOS 模擬器：目前有 ${name}（${udid}）"
         done <<< "$(ios_devices "$list")"
         run_tool "所有 iOS 模擬器（含裡面的 app 與資料）" "$devices" xcrun simctl delete all
     else
@@ -1697,42 +1699,95 @@ tier_d_ios_simulators() {
     simctl_runtime_delete --outdated "已有更新版本的模擬器 runtime"
 }
 
-# clean_other_avds <avd 目錄>  刪掉沒有要保留的 AVD。AVD 名稱是 .ini 的檔名，資料目錄由 .ini 的 path= 指定，
-#   不一定同名，所以先收集要保留的資料目錄。只處理第一層的 .ini 與 .avd，其他（例如 gradle-managed）不動
+# avd_data_dirs <.ini>  印出這台 AVD 現在存在的資料目錄，一行一個：path= 是完整路徑，家目錄改名或搬家後會失效，
+#   這時有效的是相對於 ~/.android 的 path.rel=，所以兩個都看。.ini 讀不到、或 path= 不只一行（不知道哪個算數）回 1
+avd_data_dirs() {
+    local text path rel d
+    text=$(cat "$1" 2>/dev/null) || return 1
+    path=$(sed -n 's/^path[[:space:]]*=[[:space:]]*//p' <<< "$text" | sed 's/[[:space:]]*$//')
+    rel=$(sed -n 's/^path\.rel[[:space:]]*=[[:space:]]*//p' <<< "$text" | sed 's/[[:space:]]*$//')
+    [ "$(grep -c . <<< "$path")" -le 1 ] && [ "$(grep -c . <<< "$rel")" -le 1 ] || return 1
+    for d in "$path" "${rel:+${HOME}/.android/${rel}}"; do
+        [ -n "$d" ] || continue
+        if [ -e "$d" ] || [ -L "$d" ]; then printf '%s\n' "$d"; fi
+    done
+}
+
+# holds_kept_avd <目錄>  是要保留的資料目錄、或包含它就回 0。用 -ef 比 inode，不比字串：
+#   macOS 預設不分大小寫，同一個目錄可以寫成不同的字串。KEPT_AVD_DIRS 是實體路徑，一行一個
+holds_kept_avd() {
+    local d
+    while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        while :; do
+            [ ! "$d" -ef "$1" ] || return 0
+            [ "$d" != / ] || break
+            d=$(dirname "$d")
+        done
+    done <<< "$KEPT_AVD_DIRS"
+    return 1
+}
+
+# clean_other_avds <avd 目錄>  刪掉沒有要保留的 AVD。AVD 名稱是 .ini 的檔名，資料目錄不一定同名，
+#   所以先確認每一台要保留的資料實際在哪裡，有一台找不到就整項不刪。
+#   只處理第一層的 .ini 與 .avd，其他（例如 gradle-managed）不動
 clean_other_avds() {
-    local avd="$1" f name dir kept="
-" found=false
+    local avd="$1" f name d dirs phys left found=false
+    KEPT_AVD_DIRS=""
     for f in "$avd"/*.ini; do
-        [ -e "$f" ] || continue
-        name=$(basename "$f" .ini)
-        keep_simulator "$name" || continue
-        dir=$(sed -n 's/^path[[:space:]]*=[[:space:]]*//p' "$f" 2>/dev/null | tr -d '\r')
-        if [ -z "$dir" ]; then
-            log_warn "讀不出要保留的 AVD 資料放在哪裡，Android AVD 整項略過：${f}"
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        keep_simulator "$(basename "$f" .ini)" || continue
+        phys=""
+        if dirs=$(avd_data_dirs "$f"); then
+            while IFS= read -r d; do
+                phys=$(norm_phys "$d")
+                [ -n "$phys" ] || break
+                KEPT_AVD_DIRS="${KEPT_AVD_DIRS}${phys}
+"
+            done <<< "$dirs"
+        fi
+        if [ -z "$phys" ]; then
+            log_warn "找不到要保留的 AVD 資料放在哪裡，Android AVD 整項略過：${f}"
             return 0
         fi
-        kept="${kept}$(norm_phys "$dir")
-"
     done
-    for f in "$avd"/*.avd "$avd"/*.ini; do
+    for f in "$avd"/*.avd; do
         [ -e "$f" ] || [ -L "$f" ] || continue
-        name=$(basename "$f"); name="${name%.*}"
-        if keep_simulator "$name"; then
+        if keep_simulator "$(basename "$f" .avd)" || holds_kept_avd "$f"; then
             log_info "Android AVD：保留 $(basename "$f")"
             continue
         fi
-        case "$f" in
-            *.avd)
-                case "$kept" in
-                    *"
-$(norm_phys "$f")
-"*) log_info "Android AVD：要保留的 AVD 在用，保留 $(basename "$f")"; continue ;;
-                esac ;;
-            # 資料目錄沒刪掉就留著 .ini，不然 Device Manager 看不到它，也就沒辦法再處理
-            *) if [ "$DRY_RUN" = false ] && { [ -e "${f%.ini}.avd" ] || [ -L "${f%.ini}.avd" ]; }; then continue; fi ;;
-        esac
         found=true
         clean purge "$f" "Android AVD $(basename "$f")（含快照與模擬器內資料）"
+    done
+    # 資料還在就留著 .ini，不然 Device Manager 看不到那台，也就沒辦法再處理。
+    #   dry-run 時資料都還在，改看上面那一輪會不會刪它，預覽才會和實際一致
+    for f in "$avd"/*.ini; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        name=$(basename "$f" .ini)
+        if keep_simulator "$name"; then
+            log_info "Android AVD：保留 ${name}.ini"
+            continue
+        fi
+        left=""
+        dirs=$(avd_data_dirs "$f") || left="讀不出位置"
+        while IFS= read -r d; do
+            [ -n "$d" ] || continue
+            [ -e "$d" ] || [ -L "$d" ] || continue
+            if [ "$DRY_RUN" = true ] && [ ! -L "$d" ] && [ "$(dirname "$d")" -ef "$avd" ]; then
+                case "$d" in
+                    *.avd) keep_simulator "$(basename "$d" .avd)" || holds_kept_avd "$d" || continue ;;
+                esac
+            fi
+            left="$d"
+        done <<< "${avd}/${name}.avd
+${dirs}"
+        if [ -n "$left" ]; then
+            log_skip "Android AVD：資料不在這次要刪的範圍（${left}），保留 ${name}.ini"
+            continue
+        fi
+        found=true
+        clean purge "$f" "Android AVD ${name}.ini"
     done
     [ "$found" = true ] || log_skip "沒有其他 Android AVD 要刪"
 }
@@ -1752,7 +1807,7 @@ tier_d_android() {
         return 0
     fi
     for f in "$avd"/*.ini; do
-        [ ! -e "$f" ] || log_info "Android AVD：會刪 $(basename "$f" .ini)"
+        [ ! -e "$f" ] || log_info "Android AVD：目前有 $(basename "$f" .ini)"
     done
     clean empty "$avd" "Android 模擬器 AVD（含快照與模擬器內資料）"
 }

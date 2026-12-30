@@ -46,7 +46,7 @@ log 寫在 `~/logs/clean-dev-mac/`。
 | `--caches` | 清 caches |
 | `--simulators` | 清 simulators：所有 iOS 模擬器與 Android AVD（含裡面的 app 與資料）、無法使用或已過時的模擬器 runtime、舊版 Android system-images |
 | `--keep-simulator NAME` | 搭配 `--simulators` 或 `--preset full`，保留這一台；可重複指定，見[挑要保留的模擬器](#挑要保留的模擬器) |
-| `--projects [DIR]` | 清 projects；可重複指定，或用冒號分隔多個目錄。不帶 DIR 時用 `CLEAN_PROJECT_DIRS`，沒設就以 exit code 2 結束；有任何一個 `--projects DIR` 時只掃指定的。DIR 不做 glob 展開；`~`、`/`、`~` 的上層目錄與 `~/Library` 底下會被拒絕（見 projects 類） |
+| `--projects [DIR]` | 清 projects；可重複指定，或用冒號分隔多個目錄。不帶 DIR 時用 `CLEAN_PROJECT_DIRS`，沒設、或 DIR 是空字串就以 exit code 2 結束；有任何一個 `--projects DIR` 時只掃指定的。DIR 不做 glob 展開；`~`、`/`、`~` 的上層目錄與 `~/Library` 底下會被拒絕（見 projects 類） |
 | `--preset NAME` | 固定的組合，見[組合](#組合)；可以再疊加上面的旗標 |
 | `--stale-days N` | projects 的門檻天數（預設 30，最小 1）；天數語意見[天數怎麼算](#天數怎麼算) |
 | `--large-dev` | 單獨執行，只列不刪，見[找出大型開發目錄](#找出大型開發目錄) |
@@ -327,8 +327,10 @@ DIR 是 `/`、`~`、`~` 的上層目錄（例如 `/Users`），或在 `~/Library
   打錯字時照刪，會刪到你要留的那一台。列不出 iOS 模擬器時（`simctl` 失敗）iOS 的名稱也算找不到。
 - 沒有要保留的 iOS 模擬器用 UDID 逐台 `simctl delete`，不用 `delete all`。這時 basic 也不跑
   `simctl delete unavailable`，因為要保留的可能正是失效的那一台。
+- 保留只對這一次有效：下次沒帶 `--keep-simulator` 就不算數，失效的 iOS 模擬器也會被 basic 清掉。
 - AVD 只刪 `~/.android/avd` 第一層的 `.avd` 與 `.ini`，`gradle-managed` 這類其他目錄不動。要保留的 AVD，
-  資料目錄依 `.ini` 的 `path=` 認；讀不出來就整項略過。
+  資料目錄依 `.ini` 的 `path=` 與 `path.rel=` 認；都找不到現存的目錄就整項略過。
+- 沒有要保留的 AVD，資料若在 `~/.android/avd` 以外、是 symlink，或正由要保留的 AVD 使用，就不刪，`.ini` 也留著並記 SKIP。
 
 ## 安全檢查
 

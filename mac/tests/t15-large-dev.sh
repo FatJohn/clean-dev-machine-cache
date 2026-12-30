@@ -62,6 +62,8 @@ a_eq "$(verdict "$SDK/ndk/27.0.12077973")" "390 自行確認" "只出現在 buil
 a_log "$T" "專案有用到：$SB/work/app/build.gradle.kts" "依據寫出是哪個檔案"
 a_eq "$(verdict "$SDK/system-images/android-33/$G")" "488 保留" "AVD 在用的映像：保留"
 a_eq "$(verdict "$SDK/system-images/android-34/$G")" "488 可刪" "舊版又沒人用的映像：可刪"
+a_log "$T" "也沒有 AVD 在用；--simulators --apply 會刪" "映像的依據寫的是真的會刪它的指令"
+a_log "$T" "--caches --apply 會連同整個 caches 一起刪" "Gradle 快取的依據寫的是真的會刪它的指令"
 a_eq "$(verdict "$SDK/system-images/android-36/$G")" "488 保留" "最新的映像：保留"
 a_eq "$(verdict "$SDK/system-images/android-37-beta1/$G")" "488 自行確認" "預發行版映像：自行確認"
 

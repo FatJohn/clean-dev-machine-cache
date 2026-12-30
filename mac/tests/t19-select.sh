@@ -71,9 +71,9 @@ rejects() {
     a_log "$OUTFILE" "$msg" "[$*] 說明原因"
     a_eq "$(ran)" "" "[$*] 什麼都沒清"
 }
-rejects "--include-caches 已改成 --caches" --include-caches
-rejects "--include-simulators 已改成 --simulators" --include-simulators
-rejects "--include-projects 已改成 --projects" --include-projects
+rejects "--include-caches 已改成 --caches，而且只清這一類；要和以前一樣連 basic 一起清，用 --preset standard" --include-caches
+rejects "--include-simulators 已改成 --simulators，而且只清這一類；要和以前一樣連 basic 一起清，用 --basic --simulators" --include-simulators
+rejects "--include-projects 已改成 --projects（不帶目錄），而且只清這一類；要和以前一樣連 basic 一起清，用 --basic --projects" --include-projects
 rejects "--preset 只能是" --preset all
 rejects "--preset 只能是" --preset
 rejects "--keep-simulator 需要一個模擬器名稱" --simulators --keep-simulator
@@ -87,7 +87,7 @@ a_exists "$I/android-33/$G" "standard：不碰系統映像"
 seed; run_script "$H" --simulators > "$OUTFILE" 2>&1
 a_log "$OUTFILE" "會清除 Android system-image 舊版本 android-33/$G" "預覽：列出沒人用的舊映像"
 a_log "$OUTFILE" "有 AVD 在用，保留 android-34/$G" "預覽：有 AVD 在用的保留"
-a_log "$OUTFILE" "Android AVD：會刪 Alpha" "預覽：列出 AVD 名稱"
+a_log "$OUTFILE" "Android AVD：目前有 Alpha" "預覽：列出 AVD 名稱"
 run_script "$H" --apply --simulators > "$OUTFILE" 2>&1
 a_gone "$I/android-33/$G" "apply：沒人用的舊映像刪除"
 a_exists "$I/android-34/$G" "apply：預覽說保留的映像這次就不刪（用它的 AVD 同一次被刪也一樣）"
@@ -111,15 +111,54 @@ a_exists "$AVD/Data.avd/config.ini" "要保留的 AVD 的資料目錄（名稱�
 a_exists "$AVD/gradle-managed" "不是單獨一台的目錄不動"
 a_exists "$I/android-34/$G" "要保留的 AVD 用的映像保留"
 
-seed; : > "$AVD/Beta.ini"
+# beta_ini <.ini 內容> [資料目錄]  Beta 的資料改放在 Data.avd（或指定的目錄），.ini 換成指定內容，然後保留 Beta 執行 apply
+beta_ini() {
+    seed
+    local data="${2:-$AVD/Data.avd}"
+    mkdir -p "$(dirname "$data")"; mv "$AVD/Beta.avd" "$data"
+    printf '%b' "$1" > "$AVD/Beta.ini"
+    run_script "$H" --apply --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
+    a_exists "$data/config.ini" "保留的資料還在：$3"
+}
+beta_ini "path=/nonexistent/.android/avd/Data.avd\npath.rel=avd/Data.avd\n" "" "path= 失效（家目錄改名），path.rel= 有效"
+a_gone "$AVD/Alpha.avd" "path.rel= 認得出來：其他 AVD 照刪"
+beta_ini "path=$AVD/Data.avd  \r\n" "" "path= 結尾有空白與 CRLF"
+a_gone "$AVD/Alpha.avd" "結尾空白認得出來：其他 AVD 照刪"
+beta_ini "path=$AVD/Alpha.avd/inner\n" "$AVD/Alpha.avd/inner" "資料放在另一台的目錄裡"
+if [ "$SB/X" -ef "$SB/x" ] || { mkdir -p "$SB/Case" && [ "$SB/Case" -ef "$SB/case" ]; }; then
+    beta_ini "path=$AVD/data.AVD\n" "" "path= 只有大小寫不同（檔案系統不分大小寫）"
+    a_gone "$AVD/Alpha.avd" "大小寫不同認得出來：其他 AVD 照刪"
+else
+    skip "檔案系統分大小寫，略過 path= 大小寫不同的案例"
+fi
+for c in "" "path=/nonexistent/Data.avd\n" "path=/nonexistent/Data.avd\npath.rel=avd/nope.avd\n" "path=$AVD/Alpha.avd\npath=$AVD/Data.avd\npath.rel=avd/Alpha.avd\n"; do
+    beta_ini "$c" "" "認不出位置（${c:-空的 .ini}）"
+    a_exists "$AVD/Alpha.avd" "認不出位置：AVD 整項不刪"
+    a_log "$OUTFILE" "找不到要保留的 AVD 資料放在哪裡" "log：說明原因"
+done
+seed; chmod 000 "$AVD/Beta.ini"
 run_script "$H" --apply --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
-a_exists "$AVD/Alpha.avd" "讀不出要保留的 AVD 資料在哪：AVD 整項不刪"
-a_log "$OUTFILE" "讀不出要保留的 AVD 資料放在哪裡" "log：說明原因"
+a_exists "$AVD/Alpha.avd" "要保留的 .ini 讀不到：AVD 整項不刪"
+chmod 600 "$AVD/Beta.ini"
 
-seed; mkdir "$SB/avd data"; mv "$AVD/Alpha.avd" "$SB/avd data/a"; ln -s "$SB/avd data/a" "$AVD/Alpha.avd"
-run_script "$H" --apply --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
+echo "[.ini 只在資料真的會被刪時才刪，預覽與實際一致]"
+# ini_stays <說明>  Alpha 的 .ini 不刪，預覽也不列
+ini_stays() {
+    run_script "$H" --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
+    a_nolog "$OUTFILE" "會清除 Android AVD Alpha.ini" "預覽不列 .ini：$1"
+    run_script "$H" --apply --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
+    a_exists "$AVD/Alpha.ini" ".ini 留著：$1"
+    a_log "$OUTFILE" "保留 Alpha.ini" "log 說明 .ini 為什麼留著：$1"
+}
+seed; mkdir -p "$SB/avd data"; mv "$AVD/Alpha.avd" "$SB/avd data/a"; ln -s "$SB/avd data/a" "$AVD/Alpha.avd"
+ini_stays "資料目錄是 symlink"
 a_exists "$SB/avd data/a/config.ini" "資料目錄是 symlink：不跟進去刪"
-a_exists "$AVD/Alpha.ini" "資料沒刪掉：.ini 也留著"
+seed; mv "$AVD/Alpha.avd" "$SB/avd data/ext.avd"; printf 'path=%s\n' "$SB/avd data/ext.avd" > "$AVD/Alpha.ini"
+ini_stays "資料放在 ~/.android/avd 以外"
+seed; printf 'path=%s\n' "$AVD/Alpha.avd" > "$AVD/Beta.ini"
+ini_stays "資料由要保留的 AVD 使用"
+seed; run_script "$H" --simulators --keep-simulator Beta > "$OUTFILE" 2>&1
+a_log "$OUTFILE" "會清除 Android AVD Alpha.ini" "一般情況：預覽列出 .ini"
 
 echo "[--keep-simulator 找不到：整類不清，其他類別照跑，exit 1]"
 seed
@@ -171,6 +210,9 @@ simctl runtime delete --outdated"
 seed; ios --simulators --keep-simulator "iPhone 17e"
 a_eq "$(calls)" "" "dry-run：沒有任何刪除呼叫"
 a_log "$OUTFILE" "iOS 模擬器：保留 iPhone 17e（${U1}）" "dry-run：列出保留的"
+ios --simulators
+a_log "$OUTFILE" "iOS 模擬器：目前有 iPad Pro (11-inch)（${U2}）" "沒有保留清單：列出每一台的名稱與 UDID"
+ios --simulators --keep-simulator "iPhone 17e"
 a_log "$OUTFILE" "會執行 \`xcrun simctl delete ${U2}\` 清除 iOS 模擬器 iPad Pro (11-inch)" "dry-run：列出要刪的（名稱含括號）"
 ios --apply --simulators --keep-simulator "iPhone 17e"
 a_eq "$?" 0 "iOS：exit 0"
