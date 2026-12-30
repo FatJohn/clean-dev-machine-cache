@@ -135,13 +135,13 @@ odd() {
     a_eq "$(avd_tree)" "$before" "全部不動：$2"
     a_log "$OUTFILE" "[WARN] Android AVD：$1 不是標準格式" "log 指出是哪一台：$2"
 }
-P="path=$AVD"
+PA="path=$AVD"
 # 要保留的與沒保留的都試：前者會誤刪別名的資料，後者會留下孤兒
 for n in Beta Alpha; do
-    for c in "" "target=android-33\n" "$P/Gam.avd\n" "$P/Gam.avd/../$n.avd\n" "$P/$n.avd/\n" "$P/$n.avd \n" "$P/$n.avd\r\n" \
-        " $P/$n.avd\n" "\0357\0273\0277$P/$n.avd\n" "Path=$AVD/$n.avd\n" "path=\"$AVD/$n.avd\"\n" "path=\n$P/$n.avd\n" \
-        "$P/$n.avd\n$P/Gam.avd\n" "$P/$n.avd\npath.rel=avd/Gam.avd\n" "path.rel=avd/$n.avd\n" \
-        "path=/Volumes/cdmc-not-mounted/$n.avd\npath.rel=avd/$n.avd\n" "$P\n" "$P/$n.AVD\n" "$P/$n.avd\nunknown=1\n" "$P/$n.avd\nx"; do
+    for c in "" "target=android-33\n" "$PA/Gam.avd\n" "$PA/Gam.avd/../$n.avd\n" "$PA/$n.avd/\n" "$PA/$n.avd \n" "$PA/$n.avd\r\n" \
+        " $PA/$n.avd\n" "\0357\0273\0277$PA/$n.avd\n" "Path=$AVD/$n.avd\n" "path=\"$AVD/$n.avd\"\n" "path=\n$PA/$n.avd\n" \
+        "$PA/$n.avd\n$PA/Gam.avd\n" "$PA/$n.avd\npath.rel=avd/Gam.avd\n" "path.rel=avd/$n.avd\n" \
+        "path=/Volumes/cdmc-not-mounted/$n.avd\npath.rel=avd/$n.avd\n" "$PA\n" "$PA/$n.AVD\n" "$PA/$n.avd\nunknown=1\n" "$PA/$n.avd\nx"; do
         avd_seed; printf '%b' "$c" > "$AVD/$n.ini"
         odd "$n.ini" "${n}.ini 是「${c}」"
     done
@@ -157,7 +157,7 @@ avd_seed; rm "$AVD/Beta.ini"; before=$(avd_tree); keep_beta --apply
 a_eq "$?" 1 "要保留的沒有 .ini：算找不到這個名稱，exit 1"
 a_eq "$(avd_tree)" "$before" "要保留的沒有 .ini：全部不動"
 avd_seed; ln -s /nonexistent "$AVD/Gone.ini"; odd Gone.ini "多一個斷掉的 symlink"
-avd_seed; printf '%s' "$P/Alpha.avd" > "$AVD/Alpha.ini"; keep_beta --apply
+avd_seed; printf '%s' "$PA/Alpha.avd" > "$AVD/Alpha.ini"; keep_beta --apply
 a_gone "$AVD/Alpha.avd" "只有 path= 一行、結尾沒有換行：算標準格式"
 
 echo "[--keep-simulator 找不到：整類不清，其他類別照跑，exit 1]"
