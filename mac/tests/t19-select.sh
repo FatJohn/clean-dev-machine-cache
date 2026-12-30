@@ -141,7 +141,8 @@ for n in Beta Alpha; do
     for c in "" "target=android-33\n" "$PA/Gam.avd\n" "$PA/Gam.avd/../$n.avd\n" "$PA/$n.avd/\n" "$PA/$n.avd \n" "$PA/$n.avd\r\n" \
         " $PA/$n.avd\n" "\0357\0273\0277$PA/$n.avd\n" "Path=$AVD/$n.avd\n" "path=\"$AVD/$n.avd\"\n" "path=\n$PA/$n.avd\n" \
         "$PA/$n.avd\n$PA/Gam.avd\n" "$PA/$n.avd\npath.rel=avd/Gam.avd\n" "path.rel=avd/$n.avd\n" \
-        "path=/Volumes/cdmc-not-mounted/$n.avd\npath.rel=avd/$n.avd\n" "$PA\n" "$PA/$n.AVD\n" "$PA/$n.avd\nunknown=1\n" "$PA/$n.avd\nx"; do
+        "path=/Volumes/cdmc-not-mounted/$n.avd\npath.rel=avd/$n.avd\n" "$PA\n" "$PA/$n.AVD\n" "$PA/$n.avd\nunknown=1\n" "$PA/$n.avd\nx" \
+        "target=x\r$PA/Gam.avd\n$PA/$n.avd\n"; do
         avd_seed; printf '%b' "$c" > "$AVD/$n.ini"
         odd "$n.ini" "${n}.ini 是「${c}」"
     done

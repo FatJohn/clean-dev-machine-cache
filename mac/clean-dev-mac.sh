@@ -1708,6 +1708,7 @@ avd_is_standard() {
     [ -f "$ini" ] && [ ! -L "$ini" ] && [ -r "$ini" ] || return 1
     while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
+            *$'\r'*) return 1 ;;
             "path=${dir}") has_path=true ;;
             "path.rel=avd/$2.avd"|avd.ini.encoding=*|target=*) ;;
             *) return 1 ;;
@@ -1725,10 +1726,10 @@ clean_other_avds() {
         name=$(basename "$f")
         avd_is_standard "$avd" "${name%.*}" && continue
         odd=true
-        log_warn "Android AVD：${name} 不是標準格式（要有同名的 .avd 與 .ini，而且 .ini 的 path 指到那個 .avd）"
+        log_warn "Android AVD：${name} 不是標準格式（要有同名的 .avd 與 .ini，.avd 裡有 config.ini，.ini 的 path 指到那個 .avd，而且沒有多餘的內容）"
     done
     if [ "$odd" = true ]; then
-        log_warn "無法確定要保留的資料放在哪裡，這次不刪任何 Android AVD"
+        log_warn "無法確定要保留的資料放在哪裡，這次不刪任何 Android AVD；修好或移走上面列的再跑（不帶 --keep-simulator 會連要保留的一起刪）"
         return 0
     fi
     for f in "$avd"/*.avd; do
